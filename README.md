@@ -314,6 +314,14 @@ smoketests on them.
 
     mbx package --repo <repo, default: shapeblue/cloudstack> --tag <tag|branch|PR, default: main> --distro <distro - el7|el8|el9|debian, default: el8> --output-dir <output directory, default: /export/testing/builds> --flags <maven build flags, default: ''> --github-token <github token, optional, falls back to GITHUB_TOKEN env var>
 
+Downloaded Maven dependencies (jars, poms) are cached on the host per distro under
+`/export/testing/maven-cache/<distro>` (override with `--maven-cache-dir` or the
+`MBX_MAVEN_CACHE_DIR` env var) and reused by later builds. The cache is re-created
+when it is older than 24 hours (`--cache-ttl <hours>`). To discard it and download
+everything again pass `--refresh-cache`, or use `--no-cache` to build without it:
+
+    mbx package --tag 4.20 --refresh-cache
+
 2. To deploy an environment, run:
 
     mbx deploy <name of env, default: mbxe> <mgmt server template, default: mbxt-kvm-el8> <hypervisor template, default: mbxt-kvm-el8> <repo, default: http://packages.shapeblue.com/cloudstack/upstream/el8/4.22>

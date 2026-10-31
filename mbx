@@ -104,9 +104,13 @@ package() {
   pr_id=""
   maven_flags=""
   github_token="${GITHUB_TOKEN:-}"
+  maven_cache_dir="${MBX_MAVEN_CACHE_DIR:-/export/testing/maven-cache}"
+  cache_ttl_hours=24
+  refresh_cache=false
+  use_cache=true
 
   # Parse named arguments
-  TEMP=$(getopt -o h --long help,repo:,tag:,pr:,distro:,output-dir:,flags:,github-token: -n 'mbx package' -- "$@")
+  TEMP=$(getopt -o h --long help,repo:,tag:,pr:,distro:,output-dir:,flags:,github-token:,maven-cache-dir:,cache-ttl:,refresh-cache,no-cache -n 'mbx package' -- "$@")
   if [ $? != 0 ]; then echo "Failed parsing options." >&2; exit 1; fi
   eval set -- "$TEMP"
 
@@ -121,6 +125,11 @@ package() {
         echo "  --output-dir <dir>     Output directory (default: /export/testing/builds)"
         echo "  --flags <flags>        Comma-separated Maven build flags (e.g., '-DskipTests,-T4')"
         echo "  --github-token <token> GitHub token for private repos/tags (default: GITHUB_TOKEN env var)"
+        echo "  --maven-cache-dir <dir> Host dir for the Maven local repo cache, one subdir per distro"
+        echo "                         (default: MBX_MAVEN_CACHE_DIR env var or /export/testing/maven-cache)"
+        echo "  --cache-ttl <hours>    Re-create the Maven cache when older than this (default: 24)"
+        echo "  --refresh-cache        Discard the Maven cache and download all dependencies again"
+        echo "  --no-cache             Do not use the Maven cache for this build"
         echo "  -h, --help             Show this help"
         echo ""
         echo "Examples:"
@@ -128,6 +137,7 @@ package() {
         echo "  mbx package --tag 1234 --distro debian --flags '-DskipTests'"
         echo "  mbx package --repo shapeblue/cloudstack --tag feature-branch --flags '-DskipTests,-T4'"
         echo "  mbx package --repo myorg/private-repo --tag 1.2.3 --github-token <token>"
+        echo "  mbx package --tag 4.20 --refresh-cache"
         exit 0
         ;;
       --repo)
@@ -170,6 +180,26 @@ package() {
       --github-token)
         github_token="$2"
         shift 2
+        ;;
+      --maven-cache-dir)
+        maven_cache_dir="$2"
+        shift 2
+        ;;
+      --cache-ttl)
+        if ! [[ "$2" =~ ^[0-9]+$ ]]; then
+          echo "Error: --cache-ttl expects a number of hours"
+          exit 1
+        fi
+        cache_ttl_hours="$2"
+        shift 2
+        ;;
+      --refresh-cache)
+        refresh_cache=true
+        shift
+        ;;
+      --no-cache)
+        use_cache=false
+        shift
         ;;
       --)
         shift
@@ -216,6 +246,11 @@ package() {
   else
     echo "  GitHub token: not set"
   fi
+  if [[ "$use_cache" == "true" ]]; then
+    echo "  Maven cache: $maven_cache_dir/$distro (ttl: ${cache_ttl_hours}h, refresh: $refresh_cache)"
+  else
+    echo "  Maven cache: disabled"
+  fi
 
   # Generate UUID
   if command -v uuid >/dev/null 2>&1; then
@@ -237,6 +272,12 @@ package() {
   echo "Pulling docker build container image $image_name"
   docker pull $image_name
 
+  cache_args=()
+  if [[ "$use_cache" == "true" ]]; then
+    prepare_maven_cache "$maven_cache_dir/$distro" "$image_name" "$cache_ttl_hours" "$refresh_cache"
+    cache_args=(-v "$maven_cache_dir/$distro:/root/.m2/repository")
+  fi
+
   echo "Building packages for $distro"
   uuid=`uuid`
   container_name="builder-$uuid"
@@ -249,6 +290,7 @@ package() {
   docker run -d \
     -v $packaging_dir:/jenkins \
     -v "$output_dir:/output" \
+    "${cache_args[@]}" \
     -e "GIT_REPO=$repo" \
     -e "GIT_TAG=$tag" \
     -e "PR_ID=$pr_id" \
@@ -269,7 +311,6 @@ package() {
   done
 
   iscp $ROOT/files/build.sh root@$builder_ip://jenkins/build.sh
-  # Is it possible to scp local maven cache to container?
 
   issh root@"$builder_ip" \
     GIT_REPO="$repo" GIT_TAG="$tag" PR_ID="$pr_id" ACS_BRANCH="$tag" DISTRO="$distro" GITHUB_TOKEN="$github_token" FLAGS="'$maven_flags'" \
@@ -281,6 +322,33 @@ package() {
   docker kill $container_name
   docker rm $container_name
   # rm -rf $packaging_dir || true
+}
+
+# Makes sure the host Maven cache dir is usable for a build, re-creating it when
+# it is missing, older than the ttl or a refresh is requested. A new cache is
+# seeded with the Maven repo already baked into the builder image.
+prepare_maven_cache() {
+  local cache_dir=$1
+  local image=$2
+  local ttl_hours=$3
+  local refresh=$4
+  local marker="$cache_dir/.mbx-cache-created"
+
+  mkdir -p "$cache_dir"
+  if [[ "$refresh" == "true" ]]; then
+    echo "Refreshing Maven cache at $cache_dir"
+  elif [[ ! -f "$marker" ]]; then
+    echo "Creating Maven cache at $cache_dir"
+  elif [[ -n "$(find "$marker" -mmin +$((ttl_hours * 60)))" ]]; then
+    echo "Maven cache at $cache_dir is older than ${ttl_hours}h, re-creating it"
+  else
+    echo "Using Maven cache at $cache_dir (created $(cat "$marker"))"
+    return 0
+  fi
+
+  # Cache contents are owned by the container's root user, so wipe and seed it from a container
+  docker run --rm -v "$cache_dir:/cache" --entrypoint bash "$image" -c \
+    'find /cache -mindepth 1 -delete && cp -a /root/.m2/repository/. /cache/ && date > /cache/.mbx-cache-created'
 }
 
 check_mbxt() {
