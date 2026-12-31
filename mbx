@@ -33,6 +33,7 @@ usage() {
   echo "   test: start marvin tests"
   echo "   dev: creates dev env with a single monkeybox VM and creates marvin cfg file"
   echo "   agentscp: updates KVM agent in dev environment using scp and restarts it"
+  echo "   upgrade: upgrades CloudStack packages on a running env's mgmt server and KVM hosts"
   echo "   ssh: ssh into a mbx VM"
   echo "   stop: stop all env VMs"
   echo "   start: start all env VMs"
@@ -377,6 +378,198 @@ fix_marvin_setup_py() {
   issh root@$msip "for f in $setup_glob; do sed -i -E 's/mysql-connector-python[[:space:]]*>=[[:space:]]*8\.4\.0/mysql-connector-python <= 8.4.0/' \"\$f\"; done"
 }
 
+install_marvin() {
+  # Only ACS version 4.16 and later supported
+  issh root@$msip "pip3 uninstall -y Marvin" || true
+  # Remove any previously extracted Marvin so only the packaged version gets installed
+  issh root@$msip "cd /usr/share/cloudstack-marvin && ls Marvin*.tar.gz >/dev/null && rm -rf Marvin-*/ archive-marvin.tar.gz && tar zxf Marvin*.tar.gz && mv Marvin*.tar.gz archive-marvin.tar.gz && sed -i 's/-SNAPSHOT//g' Marvin-*/setup.py"
+  fix_marvin_setup_py "/usr/share/cloudstack-marvin/Marvin-*/setup.py"
+  issh root@$msip "pip3 install --ignore-installed /usr/share/cloudstack-marvin/Marvin-*/"
+  issh root@$msip "pip3 install --ignore-installed mysql-connector-python==8.0.31" || true
+  issh root@$msip "cd /marvin && ln -sf /usr/share/cloudstack-integration-tests tests" || true
+}
+
+# Prints the EL distro (el7/el8/el9) of a remote box, fails if not an EL box
+detect_el_distro() {
+  local box=$1
+  local info
+  info=$(issh root@$box ". /etc/os-release && echo \$ID \${VERSION_ID%%.*} \$ID_LIKE")
+  local os_id=$(echo $info | awk '{print $1}')
+  local major=$(echo $info | awk '{print $2}')
+  if [[ " $info " == *" rhel "* || " $info " == *" fedora "* || "$os_id" == "rhel" || "$os_id" == "centos" ]]; then
+    echo "el$major"
+    return 0
+  fi
+  echo "Unsupported distro on $box: $info (only EL is supported)" >&2
+  return 1
+}
+
+# Prints the yum repo URL (with repodata/repomd.xml) for a box, checking from the box itself
+resolve_el_repo_url() {
+  local box=$1
+  local url=${2%/}
+  local distro=$3
+  local last=${url##*/}
+  if [[ "$last" =~ ^el[0-9]+$ && "$last" != "$distro" ]]; then
+    echo "Warning: packages URL ends with '$last' but $box is running $distro" >&2
+  fi
+  local candidates=("$url")
+  if [[ ! "$last" =~ ^el[0-9]+$ ]]; then
+    candidates+=("$url/$distro")
+  fi
+  for candidate in "${candidates[@]}"; do
+    if issh root@$box "curl -sfL -o /dev/null $candidate/repodata/repomd.xml"; then
+      echo "$candidate"
+      return 0
+    fi
+  done
+  echo "No repodata/repomd.xml found for $box ($distro), tried: ${candidates[*]}" >&2
+  return 1
+}
+
+# Points cloudstack.repo to the new URL and upgrades the given packages,
+# reinstalls if the installed version did not change (rebuilds of the same version)
+upgrade_el_packages() {
+  local box=$1
+  local repo_url=$2
+  shift 2
+  local pkgs="$*"
+  issh root@$box "sed -i '/^baseurl=.*/d' /etc/yum.repos.d/cloudstack.repo && echo baseurl=$repo_url >> /etc/yum.repos.d/cloudstack.repo"
+  issh root@$box yum clean all
+  local before=$(issh root@$box rpm -q $pkgs)
+  issh root@$box yum distro-sync -y $pkgs
+  local after=$(issh root@$box rpm -q $pkgs)
+  if [[ "$before" == "$after" ]]; then
+    echo "Package versions unchanged on $box, reinstalling from new repo"
+    issh root@$box yum reinstall -y $pkgs
+  fi
+  echo "Installed packages on $box:"
+  issh root@$box rpm -q $pkgs
+}
+
+upgrade() {
+  if [[ "$1" == "-h" || "$1" == "--help" || -z "$2" ]]; then
+    echo "Usage: mbx upgrade <mgmt server IP> <packages url> [--hosts=ip1,ip2] [--skip-hosts]"
+    echo "  Upgrades CloudStack packages on the management server and its KVM hosts."
+    echo "  The packages url may point to the distro folder or its parent, e.g."
+    echo "    http://192.168.1.50/files/builds/4.22.0-veeam-kvm-shapeblue02/el8/"
+    echo "    http://192.168.1.50/files/builds/4.22.0-veeam-kvm-shapeblue02/"
+    echo "  KVM hosts are discovered from the management server DB unless --hosts is passed."
+    if [[ "$1" == "-h" || "$1" == "--help" ]]; then
+      exit 0
+    fi
+    exit 1
+  fi
+
+  msip=$1
+  url=$2
+  hosts=
+  skip_hosts=false
+  for arg in "${@:3}"; do
+    case $arg in
+      --hosts=*)
+        hosts="${arg#*=}"
+        hosts="${hosts//,/ }"
+        ;;
+      --skip-hosts)
+        skip_hosts=true
+        ;;
+      *)
+        echo "Unknown argument: $arg"
+        exit 1
+        ;;
+    esac
+  done
+
+  echo "Checking management server $msip"
+  ms_distro=$(detect_el_distro $msip)
+  ms_repo=$(resolve_el_repo_url $msip $url $ms_distro)
+  echo "Management server ($ms_distro) packages repo: $ms_repo"
+
+  if [[ "$skip_hosts" == "false" && -z "$hosts" ]]; then
+    if ! hosts=$(issh root@$msip "mysql -u root -N -B -e \"SELECT private_ip_address FROM cloud.host WHERE type='Routing' AND hypervisor_type='KVM' AND removed IS NULL\""); then
+      echo "Failed to discover KVM hosts from the database on $msip, pass --hosts or --skip-hosts"
+      exit 1
+    fi
+    if [[ -z "$hosts" ]]; then
+      echo "Warning: no KVM hosts found in the database, only the management server will be upgraded"
+    fi
+  fi
+  if [[ "$skip_hosts" == "true" ]]; then
+    hosts=
+  fi
+  # Validate all hosts before changing anything
+  declare -A host_repos
+  for host in $hosts; do
+    host_distro=$(detect_el_distro $host)
+    host_repos[$host]=$(resolve_el_repo_url $host $url $host_distro)
+    echo "KVM host $host ($host_distro) packages repo: ${host_repos[$host]}"
+  done
+
+  ms_pkgs=$(issh root@$msip "rpm -qa --qf '%{NAME}\n' 'cloudstack-*' | grep -v cloudstack-agent | sort -u | xargs")
+  if [[ -z "$ms_pkgs" ]]; then
+    echo "No CloudStack packages found on management server $msip"
+    exit 1
+  fi
+
+  echo "Upgrading management server $msip"
+  usage_active=false
+  if issh root@$msip systemctl is-active -q cloudstack-usage; then
+    usage_active=true
+  fi
+  issh root@$msip systemctl stop cloudstack-management cloudstack-usage || true
+  backup="/root/mbx-upgrade-$(date +%Y%m%d%H%M%S).sql"
+  if ! issh root@$msip "mysqldump -u root --databases cloud cloud_usage > $backup"; then
+    echo "Database backup failed, nothing was upgraded. Starting services again on $msip"
+    issh root@$msip "rm -f $backup" || true
+    issh root@$msip systemctl start cloudstack-management || true
+    if [[ "$usage_active" == "true" ]]; then
+      issh root@$msip systemctl start cloudstack-usage || true
+    fi
+    exit 1
+  fi
+  echo "Database backup saved at $msip:$backup"
+  upgrade_el_packages $msip $ms_repo $ms_pkgs
+  issh root@$msip "systemctl daemon-reload && systemctl start cloudstack-management"
+  if [[ "$usage_active" == "true" ]]; then
+    issh root@$msip systemctl start cloudstack-usage
+  fi
+
+  # Wait up to 30 minutes, DB upgrade can take a while
+  for i in {1..180}; do
+    if nc -vzw 5 $msip 8080 2>&1 > /dev/null; then
+      break
+    fi
+    if ! issh root@$msip systemctl is-active -q cloudstack-management; then
+      issh root@$msip tail -n 50 /var/log/cloudstack/management/management-server.log || true
+      echo "Management server failed to start after upgrade"
+      exit 1
+    fi
+    if [[ $i -eq 180 ]]; then
+      echo "Timed out waiting for management server, check /var/log/cloudstack/management/management-server.log"
+      exit 1
+    fi
+    echo "Waiting for management server to come up..."
+    sleep 10
+  done
+  echo "Management server is UP: http://$msip:8080/client"
+
+  for host in $hosts; do
+    echo "Upgrading KVM host $host"
+    issh root@$host systemctl stop cloudstack-agent || true
+    upgrade_el_packages $host ${host_repos[$host]} cloudstack-agent cloudstack-common
+    issh root@$host "systemctl daemon-reload && systemctl start cloudstack-agent"
+  done
+
+  # Marvin is only needed for tests, install it last so that a failure here
+  # does not leave the environment down or partially upgraded
+  if [[ " $ms_pkgs " == *" cloudstack-marvin "* ]]; then
+    install_marvin
+  fi
+
+  echo "Upgrade completed"
+}
+
 seed_systemvmtemplate() {
   version=$1
   hypervisor=$2
@@ -692,13 +885,7 @@ launch() {
   issh root@$msip "mysql -u root --execute=\"UPDATE cloud.service_offering set ram_size=512 where vm_type='consoleproxy';\""
   echo "Management server is UP now, launching data center now"
 
-  # Only ACS version 4.16 and later supported
-  issh root@$msip "pip3 uninstall -y Marvin" || true
-  issh root@$msip "cd /usr/share/cloudstack-marvin && tar zxf Marvin*.tar.gz && mv Marvin*.tar.gz archive-marvin.tar.gz && sed -i 's/-SNAPSHOT//g' Marvin-*/setup.py"
-  fix_marvin_setup_py "/usr/share/cloudstack-marvin/Marvin-*/setup.py"
-  issh root@$msip "pip3 install --ignore-installed /usr/share/cloudstack-marvin/Marvin-*/"
-  issh root@$msip "pip3 install --ignore-installed mysql-connector-python==8.0.31" || true
-  issh root@$msip "cd /marvin && ln -sf /usr/share/cloudstack-integration-tests tests" || true
+  install_marvin
   issh root@$msip "python3 -m marvin.deployDataCenter -i /marvin/marvin.cfg"
 
   echo "Launched zone: http://$msip:8080/client"
@@ -964,6 +1151,7 @@ case "$1" in
     test) test;;
     dev) dev ${@:2};;
     agentscp) agentscp ${@:2};;
+    upgrade) upgrade ${@:2};;
     ssh) issh root@$2;;
     start) start $2;;
     stop) stop $2;;

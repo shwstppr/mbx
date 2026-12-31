@@ -347,7 +347,22 @@ More examples with custom packages repositories:
     cd /marvin
     bash -x smoketests.sh
 
-5. To destroy your mbx environment, run:
+5. To upgrade CloudStack on a running environment with new packages, run:
+
+    mbx upgrade <mgmt server IP> <packages url> [--hosts=ip1,ip2] [--skip-hosts]
+
+The packages url may point to the EL distro folder (with `repodata/repomd.xml`)
+or its parent, in which case the distro folder (e.g. `el8`) of each VM is used:
+
+    mbx upgrade 172.20.1.10 http://192.168.1.50/files/builds/4.22.0-veeam-kvm-shapeblue02/el8/
+    mbx upgrade 172.20.1.10 http://192.168.1.50/files/builds/4.22.0-veeam-kvm-shapeblue02/
+
+This backs up the `cloud` and `cloud_usage` databases on the management server,
+upgrades the management server packages, waits for it to come up, upgrades
+`cloudstack-agent` on KVM hosts discovered from the database and finally
+reinstalls Marvin on the management server.
+
+6. To destroy your mbx environment, run:
 
     mbx destroy <name of the env, see mbx list for env name>
 
