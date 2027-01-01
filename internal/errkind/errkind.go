@@ -29,3 +29,46 @@ var (
 	// ErrConflict means that the current state of something does not allow the operation.
 	ErrConflict = errors.New("conflict")
 )
+
+// Detail tells more about an error than its message. Use AtStep and WithFix to add it.
+type Detail struct {
+	Err error
+	// Step is what was being done, and Fix a command or action that can help.
+	Step, Fix string
+}
+
+func (d *Detail) Error() string { return d.Err.Error() }
+
+func (d *Detail) Unwrap() error { return d.Err }
+
+// AtStep says what was being done when err happened. It returns nil for no error.
+func AtStep(err error, step string) error {
+	if err == nil {
+		return nil
+	}
+	return &Detail{Err: err, Step: step}
+}
+
+// WithFix says what can be done about err. It returns nil for no error.
+func WithFix(err error, fix string) error {
+	if err == nil {
+		return nil
+	}
+	return &Detail{Err: err, Fix: fix}
+}
+
+// Details returns the innermost step and the outermost fix of an error, which are the
+// most precise ones. They are empty when it has none.
+func Details(err error) (step, fix string) {
+	var detail *Detail
+	for errors.As(err, &detail) {
+		if detail.Step != "" {
+			step = detail.Step
+		}
+		if fix == "" {
+			fix = detail.Fix
+		}
+		err = detail.Err
+	}
+	return step, fix
+}
