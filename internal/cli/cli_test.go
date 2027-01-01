@@ -47,7 +47,7 @@ func isolate(t *testing.T, root string) {
 
 func run(t *testing.T, args ...string) (code int, stdout, stderr string, legacy []string) {
 	t.Helper()
-	isolate(t, t.TempDir())
+	installation(t, "")
 	old := execLegacy
 	defer func() { execLegacy = old }()
 	execLegacy = func(_ string, args []string) error { legacy = args; return nil }
@@ -245,12 +245,35 @@ func TestNoCommandIsLost(t *testing.T) {
 
 func TestInit(t *testing.T) {
 	installation(t, `echo "legacy $*"`)
-	code, result, stderr := call(t, "init")
+	code, result, stderr := call(t, "init", "--all")
 	if code != exitOK || result["result"] != "ok" || !strings.Contains(stderr, "legacy init") {
 		t.Errorf("got code %d, %v, stderr %q", code, result, stderr)
 	}
 	installation(t, "exit 3")
-	if code, result, _ := call(t, "init"); code == exitOK || result["error"] == nil {
+	if code, result, _ := call(t, "init", "--all"); code == exitOK || result["error"] == nil {
 		t.Errorf("after a failure: got code %d, %v", code, result)
+	}
+}
+
+func TestWithoutLegacy(t *testing.T) {
+	isolate(t, t.TempDir())
+	for _, args := range [][]string{{"upgrade", "1.2.3.4", "http://x"}, {"init", "--all"}} {
+		code, result, _ := call(t, args...)
+		if code != exitUsage || !strings.Contains(fmt.Sprint(result), "git checkout") {
+			t.Errorf("%v: got code %d, %v", args, code, result)
+		}
+	}
+}
+
+func TestInitOptions(t *testing.T) {
+	for _, args := range [][]string{{"--check", "--all"}, {"--check", "mbxt-kvm-el8"}, {"mbxt-vmware8"}, {"--nope"}} {
+		if code, _, errOut, _ := run(t, append([]string{"init"}, args...)...); code != exitUsage {
+			t.Errorf("%v: got code %d, %s", args, code, errOut)
+		}
+	}
+	installation(t, "")
+	code, result, _ := call(t, "init", "--check")
+	if _, ok := result["ready"].(bool); code != exitOK || !ok || result["checks"] == nil {
+		t.Errorf("got code %d, %v", code, result)
 	}
 }

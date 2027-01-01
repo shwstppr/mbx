@@ -34,11 +34,13 @@ import (
 
 // Core runs operations on an mbx installation.
 type Core struct {
-	root    string
-	nfsDir  string
-	store   state.Store
-	libvirt infra.Libvirt
-	runner  infra.Runner
+	root         string
+	nfsDir       string
+	templatesDir string
+	network      netip.Prefix
+	store        state.Store
+	libvirt      infra.Libvirt
+	runner       infra.Runner
 	// progress gets messages and the output of long-running programs
 	progress io.Writer
 	// prompts tells whether sudo may ask for a password
@@ -62,13 +64,15 @@ type Options struct {
 // New returns a Core for an installation.
 func New(cfg *config.Config, options Options) *Core {
 	c := &Core{
-		root:     cfg.Root,
-		nfsDir:   cfg.NFSDir,
-		store:    state.Store{Dir: cfg.BoxesDir},
-		libvirt:  infra.Libvirt{Runner: options.Runner, URI: cfg.LibvirtURI},
-		runner:   options.Runner,
-		progress: &syncWriter{w: options.Progress},
-		prompts:  options.Prompts,
+		root:         cfg.Root,
+		nfsDir:       cfg.NFSDir,
+		templatesDir: cfg.TemplatesDir,
+		network:      parseNetwork(cfg.Network),
+		store:        state.Store{Dir: cfg.BoxesDir},
+		libvirt:      infra.Libvirt{Runner: options.Runner, URI: cfg.LibvirtURI},
+		runner:       options.Runner,
+		progress:     &syncWriter{w: options.Progress},
+		prompts:      options.Prompts,
 	}
 	c.releaseLease = infra.ReleaseLease
 	c.newZoneMaker = func(url string) zoneMaker { return cloudstack.NewClient(url, c.logf) }

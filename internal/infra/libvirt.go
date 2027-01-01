@@ -104,15 +104,76 @@ func (l Libvirt) virsh(ctx context.Context, args ...string) error {
 	return err
 }
 
-// LookupIP returns the IP address of a VM, or "" if it has none yet. It uses getent
-// because Go's own resolver may not use the libvirt modules in nsswitch.conf.
-func LookupIP(ctx context.Context, runner Runner, host string) string {
-	out, err := runner.Output(ctx, "getent", "hosts", host)
+// IP returns the IP address of a VM, or "" if it has none yet. It uses getent because
+// Go's own resolver may not use the libvirt modules in nsswitch.conf. Machines without
+// those modules get the address from the DHCP leases.
+func (l Libvirt) IP(ctx context.Context, vm string) string {
+	if out, err := l.Runner.Output(ctx, "getent", "hosts", vm); err == nil {
+		if fields := strings.Fields(out); len(fields) > 0 {
+			return fields[0]
+		}
+	}
+	out, err := l.Runner.Output(ctx, "virsh", "-c", l.URI, "domiflist", vm)
 	if err != nil {
 		return ""
 	}
-	if fields := strings.Fields(out); len(fields) > 0 {
-		return fields[0]
+	leases, err := l.Leases(ctx)
+	if err != nil {
+		return ""
+	}
+	interfaces := strings.Fields(strings.ToLower(out))
+	for _, lease := range leases {
+		if slices.Contains(interfaces, strings.ToLower(lease.MAC)) {
+			return lease.IP.String()
+		}
 	}
 	return ""
+}
+
+// HasNetwork returns whether the network is defined, and whether it is active.
+func (l Libvirt) HasNetwork(ctx context.Context) (defined, active bool, err error) {
+	all, err := l.Runner.Output(ctx, "virsh", "-c", l.URI, "net-list", "--name", "--all")
+	if err != nil {
+		return false, false, err
+	}
+	running, err := l.Runner.Output(ctx, "virsh", "-c", l.URI, "net-list", "--name")
+	return slices.Contains(strings.Fields(all), Network), slices.Contains(strings.Fields(running), Network), err
+}
+
+// StartNetwork starts the network, now and when the machine boots.
+func (l Libvirt) StartNetwork(ctx context.Context) error {
+	if err := l.virsh(ctx, "net-start", Network); err != nil {
+		return err
+	}
+	return l.virsh(ctx, "net-autostart", Network)
+}
+
+// DefineNetwork makes the network from an XML file.
+func (l Libvirt) DefineNetwork(ctx context.Context, file string) error {
+	return l.virsh(ctx, "net-define", file)
+}
+
+// UndefineNetwork removes the network when it is not active.
+func (l Libvirt) UndefineNetwork(ctx context.Context) error {
+	return l.virsh(ctx, "net-undefine", Network)
+}
+
+// DefineVM makes a VM from an XML file, or changes it.
+func (l Libvirt) DefineVM(ctx context.Context, file string) error {
+	return l.virsh(ctx, "define", file)
+}
+
+// Disks returns the files of the disks of a VM.
+func (l Libvirt) Disks(ctx context.Context, vm string) ([]string, error) {
+	out, err := l.Runner.Output(ctx, "virsh", "-c", l.URI, "domblklist", vm)
+	if err != nil {
+		return nil, err
+	}
+	files := []string{}
+	for _, line := range strings.Split(out, "\n") {
+		if i := strings.Index(line, "/"); i >= 0 {
+			files = append(files, strings.TrimSpace(line[i:]))
+		}
+	}
+	return files, nil
 }

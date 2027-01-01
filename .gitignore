@@ -4,3 +4,4 @@ templates/*.qcow2
 templates/cache/*
 /bin/
 /jobs/
+/dist/

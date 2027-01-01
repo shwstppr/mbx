@@ -63,12 +63,12 @@ var execProgram = func(command infra.Command) error {
 	return syscall.Exec(path, append([]string{command.Name}, command.Args...), append(os.Environ(), command.Env...))
 }
 
-func (a *app) ssh(_ context.Context, args []string) error {
+func (a *app) ssh(ctx context.Context, args []string) error {
 	if a.json {
 		return fmt.Errorf("%w: ssh has no JSON output", errkind.ErrUsage)
 	}
 	if len(args) == 0 || args[0] == "" || strings.HasPrefix(args[0], "-") {
 		return fmt.Errorf("%w: mbx ssh <VM or IP address> [command]", errkind.ErrUsage)
 	}
-	return execProgram(infra.SSH(args[0], args[1:]...))
+	return execProgram(infra.SSH(a.core.Address(ctx, args[0]), args[1:]...))
 }

@@ -21,10 +21,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha512"
-	"encoding/hex"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -103,50 +101,5 @@ func (c *Core) downloadTemplate(ctx context.Context, template systemVMTemplate) 
 		dir = filepath.Join(base, "mbx", "systemvm")
 	}
 	path := filepath.Join(dir, template.file)
-	if file, err := os.Open(path); err == nil {
-		defer file.Close()
-		hash := sha512.New()
-		// Released templates are sometimes replaced, then the checksum differs
-		if _, err := io.Copy(hash, file); err == nil && hex.EncodeToString(hash.Sum(nil)) == template.checksum {
-			return path, nil
-		}
-	}
-
-	c.logf("Downloading %s", template.url)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, template.url, nil)
-	if err != nil {
-		return "", err
-	}
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		return "", err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("downloading %s: %s", template.url, response.Status)
-	}
-	temp, err := os.CreateTemp(dir, ".download-*")
-	if err != nil {
-		return "", err
-	}
-	defer os.Remove(temp.Name())
-	defer temp.Close()
-	hash := sha512.New()
-	if _, err := io.Copy(io.MultiWriter(temp, hash), response.Body); err != nil {
-		return "", fmt.Errorf("downloading %s: %w", template.url, err)
-	}
-	if sum := hex.EncodeToString(hash.Sum(nil)); sum != template.checksum {
-		return "", fmt.Errorf("%s has the wrong checksum: %s, expected %s", template.url, sum, template.checksum)
-	}
-	// Others can read it, as the management server runs as its own user
-	if err := temp.Chmod(0o644); err != nil {
-		return "", err
-	}
-	if err := temp.Close(); err != nil {
-		return "", err
-	}
-	return path, os.Rename(temp.Name(), path)
+	return path, c.download(ctx, template.url, path, template.checksum, sha512.New)
 }

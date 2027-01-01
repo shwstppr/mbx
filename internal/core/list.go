@@ -19,12 +19,12 @@ package core
 
 import (
 	"context"
+	"net/netip"
 	"regexp"
 	"sort"
 	"strings"
 	"sync"
 
-	"github.com/shapeblue/mbx/internal/infra"
 	"github.com/shapeblue/mbx/internal/state"
 )
 
@@ -121,6 +121,16 @@ func (c *Core) vcenterStatus(ctx context.Context, name, host string) VM {
 	return vm
 }
 
+// Address returns the IP address of a VM, or host itself when that is no known VM.
+func (c *Core) Address(ctx context.Context, host string) string {
+	if _, err := netip.ParseAddr(host); err != nil {
+		if ip := c.libvirt.IP(ctx, host); ip != "" {
+			return ip
+		}
+	}
+	return host
+}
+
 func (c *Core) vmStatus(ctx context.Context, envVM state.VM, defined map[string]bool) VM {
 	vm := VM{Name: envVM.Name, Roles: envVM.Roles, State: Missing}
 	running, ok := defined[vm.Name]
@@ -132,7 +142,7 @@ func (c *Core) vmStatus(ctx context.Context, envVM state.VM, defined map[string]
 		return vm
 	}
 	vm.State = Running
-	vm.IP = infra.LookupIP(ctx, c.runner, vm.Name)
+	vm.IP = c.libvirt.IP(ctx, vm.Name)
 	if vm.IP != "" && envVM.Has(state.Management) {
 		vm.URL = "http://" + vm.IP + ":8080/client"
 	}

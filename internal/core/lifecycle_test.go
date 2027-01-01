@@ -61,6 +61,8 @@ func setup(t *testing.T) (*Core, *recorder) {
 		"virsh -c test:/// list --name --all":           "up\ndown\nother\n",
 		"virsh -c test:/// list --name --state-running": "up\nother\n",
 		"getent hosts up":                               "",
+		"virsh -c test:/// domiflist up":                "",
+		"virsh -c test:/// net-dhcp-leases":             "",
 		"virsh -c test:/// pool-list --name":            "qa1-a-1-kvm\nqa1-a-1-kvm-2-kvm\n",
 	}}
 	core := newCore(t, runner.fakeRunner, map[string][]string{

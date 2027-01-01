@@ -64,7 +64,7 @@ const usage = `mbx builds, deploys and tests CloudStack environments.
 Usage: mbx [--json] [--background] <command> [arguments]
 
 Commands:
-  init       initialise monkeynet and the VM templates
+  init       check this machine, and set up its network and VM templates
   package    build packages from a git repo and branch, tag, SHA or PR
   list       list environments and templates
   deploy     create a QA environment: a management server and one or two hosts
@@ -193,28 +193,13 @@ func globalOptions(args []string) (rest []string, asJSON, background bool) {
 }
 
 func (a *app) legacy(ctx context.Context, args []string) error {
+	if err := a.hasLegacy(); err != nil {
+		return err
+	}
 	if a.json {
 		return a.legacyJSON(ctx, args)
 	}
 	return execLegacy(a.cfg.Root, args)
-}
-
-// init runs the old script for everything but the reservations.
-func (a *app) init(ctx context.Context, args []string) error {
-	out := a.stdout
-	if a.json {
-		out = a.stderr
-	}
-	if err := a.runLegacy(ctx, append([]string{"init"}, args...), out); err != nil {
-		return err
-	}
-	if err := a.core.RestoreReservations(ctx); err != nil {
-		return err
-	}
-	if a.json {
-		return a.printJSON(map[string]string{"command": "init", "result": "ok"})
-	}
-	return nil
 }
 
 // legacyJSON runs mbx-legacy with its output on stderr, as stdout is for the result.
@@ -228,8 +213,19 @@ func (a *app) legacyJSON(ctx context.Context, args []string) error {
 	return a.printJSON(map[string]string{"command": args[0], "result": "ok"})
 }
 
+// hasLegacy returns an error when mbx-legacy is missing, as the package does not have it.
+func (a *app) hasLegacy() error {
+	if _, err := os.Stat(filepath.Join(a.cfg.Root, "mbx-legacy")); err != nil {
+		return fmt.Errorf("%w: this still needs the old script, which the package does not have; use a git checkout of mbx for it", errkind.ErrUsage)
+	}
+	return nil
+}
+
 // runLegacy runs mbx-legacy and waits for it.
 func (a *app) runLegacy(ctx context.Context, args []string, stdout io.Writer) error {
+	if err := a.hasLegacy(); err != nil {
+		return err
+	}
 	cmd := exec.CommandContext(ctx, filepath.Join(a.cfg.Root, "mbx-legacy"), args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, a.stderr
 	// Let it clean up, and wait for that

@@ -134,6 +134,30 @@ hypervisor and distro compatibility matrix.
 
 ## Installation and Setup
 
+### Package for Ubuntu 24.04
+
+The quickest way to run KVM environments, such as an all-in-one box, on a new machine.
+Build the package in a checkout of `mbx`, which needs Go, and copy it to the machine:
+
+    files/mbx-deb.sh                      # prints the name of the package, in dist/
+
+On the machine:
+
+    sudo apt install ./mbx_<version>_amd64.deb
+    sudo usermod -aG libvirt $USER        # then log in again
+    mbx init                              # checks the machine, downloads the EL8 template
+    mbx deploy mybox --type all-in-one
+    mbx launch <name that deploy prints>
+
+`mbx init` says what to fix when something is missing, and `mbx init --check` only checks.
+An all-in-one box needs 12 GB of memory. Other environments also need NFS storage on the
+machine, see below.
+
+Environments and templates are in `/var/lib/mbx`. Settings are in `/etc/mbx/config.toml`,
+such as `network` for when 172.20.0.0/16 is in use. The package does not have the commands
+that still need the old script: `upgrade`, `agentscp` and environments with VMware,
+XenServer or XCP-ng. Use a checkout for those, as the rest of this section describes.
+
 Video: https://shapeblue-engineering-videos.s3.eu-west-1.amazonaws.com/mbx/mbx-installation.mp4
 
 `mbx` requires:
@@ -249,9 +273,13 @@ On EL8 (Rocky Linux 8):
     # Initialise `mbx` by opening in another shell:
     mbx init
 
-The `mbx init` should be run on first install and on upgrade which will update
-templates and domain xmls. When mbx init is executed on upgrade, ensure no mbx
-VMs are running.
+`mbx init` checks the machine, makes the `monkeynet` network and downloads the EL8
+template. Name other KVM templates to get those, as in `mbx init mbxt-kvm-el9`. What
+exists already is kept.
+
+`mbx init --all` gets the templates of all hypervisors, which VMware and XenServer/XCP-ng
+environments need. It updates all templates and domain xmls, so ensure that no mbx VMs
+are running.
 
 The `mbx init` command initialises the `monkeynet` network. You can check and confirm the
 network using:
@@ -288,9 +316,11 @@ Settings can be changed in `~/.config/mbx/config.toml`, or the file named in
 `MBX_CONFIG`. These are the defaults, for a checkout in `/export/monkeybox`:
 
     boxes_dir = "/export/monkeybox/boxes"
+    templates_dir = "/export/monkeybox/templates"
     jobs_dir = "/export/monkeybox/jobs"
     nfs_dir = "/export/testing"
     libvirt_uri = "qemu:///system"
+    network = "172.20.0.0/16"          # only used when `mbx init` makes the network
 
 `mbx-legacy` does not read this file. Until all commands are rewritten, keep
 `boxes_dir` and `nfs_dir` as they are if you use those commands.

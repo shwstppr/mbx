@@ -323,7 +323,7 @@ func (c *Core) waitForVM(ctx context.Context, name string) (string, error) {
 	waiting, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	for {
-		ip := infra.LookupIP(waiting, c.runner, name)
+		ip := c.libvirt.IP(waiting, name)
 		if ip != "" && c.runner.Run(waiting, infra.SSH(ip, "true")) == nil {
 			c.logf("%s is up at %s", name, ip)
 			return ip, nil

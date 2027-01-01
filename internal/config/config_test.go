@@ -40,7 +40,7 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{Root: "/opt/mbx", BoxesDir: "/opt/mbx/boxes", JobsDir: "/opt/mbx/jobs", NFSDir: "/export/testing", LibvirtURI: "qemu:///system"}
+	want := Config{Root: "/opt/mbx", BoxesDir: "/opt/mbx/boxes", TemplatesDir: "/opt/mbx/templates", JobsDir: "/opt/mbx/jobs", NFSDir: "/export/testing", LibvirtURI: "qemu:///system", Network: "172.20.0.0/16"}
 	if *cfg != want {
 		t.Errorf("got %+v, want %+v", *cfg, want)
 	}
@@ -56,11 +56,30 @@ func TestFileOverridesDefaults(t *testing.T) {
 	}
 }
 
+func TestFileOfInstallation(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "config.toml"), []byte("boxes_dir = \"/var/a\"\njobs_dir = \"/var/b\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	user := filepath.Join(t.TempDir(), "user.toml")
+	if err := os.WriteFile(user, []byte("boxes_dir = \"/data\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MBX_ROOT", root)
+	t.Setenv("MBX_CONFIG", user)
+	cfg, err := Load()
+	if err != nil || cfg.BoxesDir != "/data" || cfg.JobsDir != "/var/b" {
+		t.Errorf("got %+v, %v", cfg, err)
+	}
+}
+
 func TestBadFiles(t *testing.T) {
 	for content, want := range map[string]string{
-		`box_dir = "/data"`:   `unknown setting "box_dir"`,
-		`boxes_dir = "boxes"`: "absolute path",
-		`boxes_dir = `:        "reading config file",
+		`box_dir = "/data"`:       `unknown setting "box_dir"`,
+		`boxes_dir = "boxes"`:     "absolute path",
+		`boxes_dir = `:            "reading config file",
+		`network = "10.1.0.0/24"`: "network must be",
+		`network = "10.1.1.0/16"`: "network must be",
 	} {
 		if _, err := load(t, content); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: got error %v, want %q", content, err, want)
