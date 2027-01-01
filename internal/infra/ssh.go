@@ -27,6 +27,7 @@ const password = "P@ssword123"
 
 var sshOptions = []string{
 	"-o", "UserKnownHostsFile=/dev/null", "-o", "StrictHostKeyChecking=no", "-o", "LogLevel=ERROR",
+	"-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
 }
 
 // SSH returns the command that runs args as root on a host, or a shell without args.

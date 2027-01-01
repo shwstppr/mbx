@@ -21,10 +21,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
+	"time"
 
 	"github.com/shapeblue/mbx/internal/errkind"
+	"github.com/shapeblue/mbx/internal/state"
 )
 
 // Start starts the VMs of an environment that are not running.
@@ -55,6 +59,12 @@ func (c *Core) Stop(ctx context.Context, name string) error {
 // Destroy removes an environment with its VMs and storage. When a step fails the
 // environment stays on the list, so that it can be called again.
 func (c *Core) Destroy(ctx context.Context, name string) error {
+	if err := c.emptyStorage(ctx, name); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		c.logf("Warning: could not empty the storage from a VM: %v", err)
+	}
 	err := c.eachVM(ctx, name, func(vm string, defined, running bool) error {
 		if !defined {
 			return nil
@@ -75,15 +85,78 @@ func (c *Core) Destroy(ctx context.Context, name string) error {
 	}
 	c.logf("Removing the storage of %s", name)
 	storage := filepath.Join(c.nfsDir, name)
-	if _, err := os.Lstat(storage); err == nil {
-		// Its files belong to the users of the VMs
+	if err := os.RemoveAll(storage); err != nil {
 		if err := c.sudo(ctx, "rm", "-fr", storage); err != nil {
-			return err
+			return fmt.Errorf("%s has files of root, run this again in a terminal where sudo can ask for your password: %w", storage, err)
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
 	}
 	return c.store.Remove(name)
+}
+
+// emptyStorage lets a running VM delete the files that the VMs made on the storage of
+// the environment. They belong to root, so deleting them here would need sudo.
+func (c *Core) emptyStorage(ctx context.Context, name string) error {
+	env, err := c.store.Get(name)
+	if err != nil {
+		return nil // reported by the next step
+	}
+	storage := filepath.Join(c.nfsDir, name)
+	if canRemove(storage) {
+		return nil
+	}
+	defined, err := c.libvirt.VMs(ctx)
+	if err != nil {
+		return err
+	}
+	// The management server is the best one, as it has no VMs that use the storage
+	var cleaner VM
+	for _, vm := range append(env.With(state.Management), env.VMs...) {
+		if defined[vm.Name] && cleaner.IP == "" {
+			cleaner = c.vmStatus(ctx, vm, defined)
+		}
+	}
+	if cleaner.IP == "" {
+		return fmt.Errorf("no VM is running")
+	}
+	// Hosts would make new files
+	for _, vm := range env.VMs {
+		if vm.Name != cleaner.Name && defined[vm.Name] {
+			c.logf("Stopping %s", vm.Name)
+			if err := c.libvirt.StopVM(ctx, vm.Name); err != nil {
+				return err
+			}
+		}
+	}
+	gateway, err := c.libvirt.Gateway(ctx)
+	if err != nil {
+		return err
+	}
+	c.logf("Emptying the storage of %s from %s", name, cleaner.Name)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	return c.runScript(ctx, c.progress, cleaner.IP, `set -e
+# The VM is deleted next, so nothing needs to end cleanly
+systemctl stop --no-block cloudstack-management cloudstack-agent 2>/dev/null || true
+systemctl kill -s KILL cloudstack-management cloudstack-agent 2>/dev/null || true
+pkill -9 qemu-kvm || true
+dir=$(mktemp -d)
+mount -t nfs "$STORAGE" "$dir"
+find "$dir" -mindepth 2 -delete || result=1
+umount "$dir"
+rmdir "$dir"
+exit ${result:-0}
+`, map[string]string{"STORAGE": gateway.String() + ":" + storage})
+}
+
+// canRemove tells whether all files in dir can be deleted without sudo.
+func canRemove(dir string) bool {
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.IsDir() {
+			return err
+		}
+		return syscall.Access(path, 7) // read, write and enter
+	})
+	return err == nil || errors.Is(err, fs.ErrNotExist)
 }
 
 // eachVM calls do for all VMs, also when it fails for one of them.
@@ -101,8 +174,8 @@ func (c *Core) eachVM(ctx context.Context, name string, do func(vm string, defin
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		running, defined := vms[vm]
-		errs = append(errs, do(vm, defined, running))
+		running, defined := vms[vm.Name]
+		errs = append(errs, do(vm.Name, defined, running))
 	}
 	return errors.Join(errs...)
 }

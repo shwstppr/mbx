@@ -29,6 +29,7 @@ import (
 
 	"github.com/shapeblue/mbx/internal/config"
 	"github.com/shapeblue/mbx/internal/infra"
+	"github.com/shapeblue/mbx/internal/state"
 )
 
 // fakeRunner answers commands from a table. Commands not in it fail.
@@ -81,9 +82,9 @@ func TestListKVM(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []VM{
-		{Name: "qa1-a-mgmt1", State: Running, IP: "172.20.0.105", URL: "http://172.20.0.105:8080/client"},
-		{Name: "qa1-a-host1", State: Stopped},
-		{Name: "qa1-a-host2", State: Missing},
+		{Name: "qa1-a-mgmt1", Roles: []state.Role{state.Management}, State: Running, IP: "172.20.0.105", URL: "http://172.20.0.105:8080/client"},
+		{Name: "qa1-a-host1", Roles: []state.Role{state.Host}, State: Stopped},
+		{Name: "qa1-a-host2", Roles: []state.Role{state.Host}, State: Missing},
 	}
 	if len(listing.Envs) != 1 || !reflect.DeepEqual(listing.Envs[0].VMs, want) {
 		t.Errorf("got  %+v\nwant %+v", listing.Envs, want)
@@ -113,7 +114,7 @@ func TestListVMware(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if vms := listing.Envs[0].VMs; len(vms) != 2 || vms[1] != test.want {
+		if vms := listing.Envs[0].VMs; len(vms) != 2 || !reflect.DeepEqual(vms[1], test.want) {
 			t.Errorf("%s: got %+v, want %+v", test.name, vms, test.want)
 		}
 	}

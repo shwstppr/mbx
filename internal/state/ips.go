@@ -25,7 +25,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"syscall"
 )
 
 const ipsFile = "reserved-ips.json"
@@ -60,14 +59,11 @@ func (s Store) UpdateReservations(change func([]Reservation) ([]Reservation, err
 	if err := os.MkdirAll(s.Dir, 0o775); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(filepath.Join(s.Dir, ipsFile+".lock"), os.O_CREATE|os.O_RDWR, 0o664)
+	unlock, err := lock(filepath.Join(s.Dir, ipsFile))
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
+	defer unlock()
 	reservations, err := s.Reservations()
 	if err != nil {
 		return err

@@ -47,6 +47,16 @@ func (l Libvirt) VMs(ctx context.Context) (map[string]bool, error) {
 	return vms, nil
 }
 
+// CloneVM makes a new VM from a stopped one, with its disk in the file disk.
+func (l Libvirt) CloneVM(ctx context.Context, original, name, disk, memory string) error {
+	_, err := l.Runner.Output(ctx, "virt-clone", "--connect", l.URI, "--original", original,
+		"--name", name, "--file", disk, "--check", "all=off")
+	if err != nil {
+		return err
+	}
+	return l.virsh(ctx, "setmaxmem", name, memory, "--config")
+}
+
 // StartVM starts a VM that is not running.
 func (l Libvirt) StartVM(ctx context.Context, name string) error {
 	return l.virsh(ctx, "start", name)

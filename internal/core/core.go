@@ -23,7 +23,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sync"
 
+	"github.com/shapeblue/mbx/internal/cloudstack"
 	"github.com/shapeblue/mbx/internal/config"
 	"github.com/shapeblue/mbx/internal/infra"
 	"github.com/shapeblue/mbx/internal/state"
@@ -40,6 +42,11 @@ type Core struct {
 	progress io.Writer
 	// prompts tells whether sudo may ask for a password
 	prompts bool
+	// cacheDir has downloads, by default in the cache directory of the user
+	cacheDir string
+	// cloning allows one VM to be cloned at a time
+	cloning      sync.Mutex
+	newZoneMaker func(url string) zoneMaker
 }
 
 // Options change how a Core works.
@@ -51,15 +58,17 @@ type Options struct {
 
 // New returns a Core for an installation.
 func New(cfg *config.Config, options Options) *Core {
-	return &Core{
+	c := &Core{
 		root:     cfg.Root,
 		nfsDir:   cfg.NFSDir,
 		store:    state.Store{Dir: cfg.BoxesDir},
 		libvirt:  infra.Libvirt{Runner: options.Runner, URI: cfg.LibvirtURI},
 		runner:   options.Runner,
-		progress: options.Progress,
+		progress: &syncWriter{w: options.Progress},
 		prompts:  options.Prompts,
 	}
+	c.newZoneMaker = func(url string) zoneMaker { return cloudstack.NewClient(url, c.logf) }
+	return c
 }
 
 func (c *Core) logf(format string, args ...any) {

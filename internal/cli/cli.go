@@ -90,11 +90,14 @@ current state, 130 interrupted
 `
 
 // legacyCommands are not ported to Go yet, so mbx-legacy runs them.
-var legacyCommands = []string{"init", "deploy", "launch", "test", "dev", "agentscp", "upgrade"}
+var legacyCommands = []string{"init", "test", "agentscp", "upgrade"}
 
 // commands are the ones in Go.
 var commands = map[string]func(a *app, ctx context.Context, args []string) error{
 	"list":    (*app).list,
+	"deploy":  (*app).deploy,
+	"dev":     (*app).dev,
+	"launch":  (*app).launch,
 	"package": (*app).packageCommand,
 	"start":   (*app).start,
 	"stop":    (*app).stop,
@@ -156,10 +159,8 @@ func (a *app) run(ctx context.Context, args []string, background bool) error {
 		return a.startJob(args)
 	case ported:
 		return run(a, ctx, args[1:])
-	case a.json:
-		return a.legacyJSON(ctx, args)
 	default:
-		return execLegacy(a.cfg.Root, args)
+		return a.legacy(ctx, args)
 	}
 }
 
@@ -188,6 +189,13 @@ func globalOptions(args []string) (rest []string, asJSON, background bool) {
 		}
 	}
 	return rest, asJSON, background
+}
+
+func (a *app) legacy(ctx context.Context, args []string) error {
+	if a.json {
+		return a.legacyJSON(ctx, args)
+	}
+	return execLegacy(a.cfg.Root, args)
 }
 
 // legacyJSON runs mbx-legacy with its output on stderr, as stdout is for the result.

@@ -33,6 +33,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/shapeblue/mbx/internal/errkind"
 )
@@ -52,9 +53,55 @@ type Env struct {
 	// Kind is "qa" or "dev".
 	Kind string `json:"kind"`
 	// Slot is the number that the environment's IP ranges and VLANs come from.
-	Slot       int      `json:"slot"`
-	Hypervisor string   `json:"hypervisor"`
-	VMs        []string `json:"vms"`
+	Slot       int    `json:"slot"`
+	Hypervisor string `json:"hypervisor"`
+	// Status is empty for environments made by mbx-legacy.
+	Status string `json:"status,omitempty"`
+	// Repo is where its packages came from.
+	Repo string `json:"repo,omitempty"`
+	VMs  []VM   `json:"vms"`
+}
+
+// Status of an environment.
+const (
+	Deploying = "deploying"
+	Deployed  = "deployed"
+	Failed    = "failed"
+	// Launched environments have a zone.
+	Launched = "launched"
+)
+
+// Role is what a VM does. One VM can have several.
+type Role string
+
+// Roles of VMs.
+const (
+	Management Role = "management"
+	Host       Role = "host"
+	// Storage is an NFS server. Without it an environment uses the one of the machine.
+	Storage Role = "storage"
+)
+
+// VM is a VM of an environment.
+type VM struct {
+	Name  string `json:"name"`
+	Roles []Role `json:"roles"`
+}
+
+// Has returns whether the VM has a role.
+func (v VM) Has(role Role) bool {
+	return slices.Contains(v.Roles, role)
+}
+
+// With returns the VMs that have a role.
+func (e Env) With(role Role) []VM {
+	vms := []VM{}
+	for _, vm := range e.VMs {
+		if vm.Has(role) {
+			vms = append(vms, vm)
+		}
+	}
+	return vms
 }
 
 // Store reads and writes the environments in a boxes directory.
@@ -103,6 +150,11 @@ func (s Store) Remove(name string) error {
 		return err
 	}
 	index := filepath.Join(s.Dir, indexFile)
+	unlock, err := lock(index)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	names, err := readLines(index)
 	if err != nil {
 		return err
@@ -137,7 +189,64 @@ func (s Store) Load(name string) (Env, error) {
 	return env, nil
 }
 
-// Save writes env.json.
+// Slots is the number of environments that can exist at a time.
+const Slots = 20
+
+// Create saves a new environment in the first free slot and puts it on the list.
+// The slot is free if no environment and nothing in taken uses it. fill sets the
+// values that depend on the slot, such as the name.
+func (s Store) Create(env Env, taken []int, fill func(*Env)) (Env, error) {
+	if err := os.MkdirAll(s.Dir, 0o775); err != nil {
+		return env, err
+	}
+	index := filepath.Join(s.Dir, indexFile)
+	unlock, err := lock(index)
+	if err != nil {
+		return env, err
+	}
+	defer unlock()
+	envs, err := s.List()
+	if err != nil {
+		return env, err
+	}
+	content := ""
+	for _, other := range envs {
+		taken = append(taken, other.Slot)
+		content += other.Name + "\n"
+	}
+	env.Version, env.Slot = Version, 1
+	for slices.Contains(taken, env.Slot) {
+		env.Slot++
+	}
+	if env.Slot > Slots {
+		return env, fmt.Errorf("%w: all %d environment slots are in use", errkind.ErrConflict, Slots)
+	}
+	fill(&env)
+	if err := s.Save(env); err != nil {
+		return env, err
+	}
+	return env, writeFile(index, []byte(content+env.Name+"\n"))
+}
+
+// lock makes others that lock the same path wait until unlock is called.
+func lock(path string) (unlock func(), err error) {
+	file, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o664)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); err != nil {
+		file.Close()
+		return nil, err
+	}
+	return func() { file.Close() }, nil
+}
+
+// Path returns the path of a file of an environment.
+func (s Store) Path(env, file string) string {
+	return filepath.Join(s.Dir, env, file)
+}
+
+// Save writes env.json, and the files that mbx-legacy reads.
 func (s Store) Save(env Env) error {
 	if err := checkName(env.Name); err != nil {
 		return err
@@ -145,6 +254,16 @@ func (s Store) Save(env Env) error {
 	env.Version = Version
 	dir := filepath.Join(s.Dir, env.Name)
 	if err := os.MkdirAll(dir, 0o775); err != nil {
+		return err
+	}
+	list := ""
+	for _, vm := range env.VMs {
+		list += vm.Name + "\n"
+	}
+	if err := writeFile(filepath.Join(dir, "list"), []byte(list)); err != nil {
+		return err
+	}
+	if err := writeFile(filepath.Join(dir, "hypervisor"), []byte(env.Hypervisor+"\n")); err != nil {
 		return err
 	}
 	return WriteJSON(filepath.Join(dir, envFile), env)
@@ -191,9 +310,17 @@ func (s Store) loadLegacy(name string) (Env, error) {
 		return Env{}, fmt.Errorf("environment %s: %w", name, err)
 	}
 	// The list is missing when a deploy stopped before its first VM
-	vms, err := readLines(filepath.Join(s.Dir, name, "list"))
+	names, err := readLines(filepath.Join(s.Dir, name, "list"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return Env{}, err
+	}
+	vms := []VM{}
+	for _, vm := range names {
+		role := Host
+		if strings.Contains(vm, "-mgmt") {
+			role = Management
+		}
+		vms = append(vms, VM{Name: vm, Roles: []Role{role}})
 	}
 	return Env{Name: name, Kind: match[1], Slot: slot, Hypervisor: match[3], VMs: vms}, nil
 }

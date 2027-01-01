@@ -20,13 +20,30 @@ package infra
 import (
 	"context"
 	"encoding/xml"
+	"fmt"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strings"
 )
 
 // Network is the libvirt network that all VMs are on.
 const Network = "monkeynet"
+
+var gateway = regexp.MustCompile(`<ip [^>]*address='([0-9.]+)'`)
+
+// Gateway returns the host's address on the network.
+func (l Libvirt) Gateway(ctx context.Context) (netip.Addr, error) {
+	out, err := l.Runner.Output(ctx, "virsh", "-c", l.URI, "net-dumpxml", Network)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	match := gateway.FindStringSubmatch(out)
+	if match == nil {
+		return netip.Addr{}, fmt.Errorf("network %s has no IPv4 address", Network)
+	}
+	return netip.ParseAddr(match[1])
+}
 
 type dhcpHost struct {
 	XMLName xml.Name `xml:"host"`

@@ -405,21 +405,31 @@ Schema changes in a rebuild of the same version are not applied by an upgrade.
 
 2. To deploy an environment, run:
 
-    mbx deploy <name of env, default: mbxe> <mgmt server template, default: mbxt-kvm-el8> <hypervisor template, default: mbxt-kvm-el8> <repo, default: http://packages.shapeblue.com/cloudstack/upstream/el8/4.22>
+    mbx deploy <name> [options]   # 'mbx deploy --help' lists the options
 
-Example to deploy test matrix (kvm, vmware, xenserver) environments:
+Examples:
 
-    mbx deploy 422-kenv mbxt-kvm-el8 mbxt-kvm-el8 # deploys ACS 4.22 + KVM EL8 env
+    mbx deploy 422-kenv                        # ACS 4.22, a management server and two KVM EL8 hosts
+    mbx deploy 422-small --hostcount 1         # the same with one host
+    mbx deploy 422-box --type all-in-one       # everything in one VM, its storage too
+
+Examples with other packages, from a repository or from a local `mbx package` build:
+
+    mbx deploy cs422-kvm --repo http://download.cloudstack.org/el/8/4.22/
+    mbx deploy cs422-mine --repo /export/testing/builds/4.22
+
+The templates and the repository can also be given by position, which is how to
+deploy VMware and XenServer/XCP-ng environments:
+
     mbx deploy 422-venv mbxt-kvm-el8 mbxt-vmware7 # deploys ACS 4.22 + VMware7(u3) env
     mbx deploy 422-xenv mbxt-kvm-el8 mbxt-xcpng82 # deploys ACS 4.22 + XCP-ng 8.2 env
-
-More examples with custom packages repositories:
-
-    mbx deploy cs422-kvm mbxt-kvm-el8 mbxt-kvm-el8 http://download.cloudstack.org/el/8/4.22/
 
 3. Once `mbx` environment is deployed, to launch a zone run:
 
     mbx launch <name of the env, run `mbx list` for env name>
+
+For KVM environments this creates the zone that `boxes/<name of the env>/marvin.cfg`
+describes, which can be changed before, and waits until its system VMs are up.
 
 4. To run smoketests, run:
 

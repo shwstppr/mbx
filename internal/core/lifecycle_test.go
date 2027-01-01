@@ -60,6 +60,7 @@ func setup(t *testing.T) (*Core, *recorder) {
 	runner := &recorder{fakeRunner: fakeRunner{
 		"virsh -c test:/// list --name --all":           "up\ndown\nother\n",
 		"virsh -c test:/// list --name --state-running": "up\nother\n",
+		"getent hosts up":                               "",
 		"virsh -c test:/// pool-list --name":            "qa1-a-1-kvm\nqa1-a-1-kvm-2-kvm\n",
 	}}
 	core := newCore(t, runner.fakeRunner, map[string][]string{
@@ -99,9 +100,14 @@ func TestUnknownEnvironment(t *testing.T) {
 func TestDestroy(t *testing.T) {
 	core, runner := setup(t)
 	storage := filepath.Join(core.nfsDir, "qa1-a-1-kvm")
-	if err := os.Mkdir(storage, 0o755); err != nil {
+	// What cannot be deleted without sudo
+	if err := os.MkdirAll(filepath.Join(storage, "primary1", "x"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(filepath.Join(storage, "primary1"), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(filepath.Join(storage, "primary1"), 0o755)
 
 	runner.fail = "undefine up"
 	if err := core.Destroy(context.Background(), "qa1-a-1-kvm"); err == nil {
@@ -128,5 +134,37 @@ func TestDestroy(t *testing.T) {
 	// The old script removed every environment with a name like it from the list
 	if envs, err := core.store.List(); err != nil || len(envs) != 1 || envs[0].Name != "qa1-a-1-kvm-2-kvm" {
 		t.Errorf("got %v, %v", envs, err)
+	}
+}
+
+// Files of root on the storage are deleted by a VM, as that needs no sudo here.
+func TestDestroyStorageOfRoot(t *testing.T) {
+	core, runner := deployCore(t)
+	env, err := core.Deploy(context.Background(), standard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage := filepath.Join(core.nfsDir, env.Name)
+	if !canRemove(storage) {
+		t.Error("a new environment must not need the VM")
+	}
+	locked := filepath.Join(storage, "primary1", "KVMHA")
+	if err := os.MkdirAll(filepath.Join(locked, "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(locked, 0o755)
+	runner.running = env.Name + "-mgmt1\n" + env.Name + "-host1"
+	runner.commands, runner.scripts = nil, map[string]string{}
+	if err := core.Destroy(context.Background(), env.Name); err != nil {
+		t.Fatal(err)
+	}
+	if got := runner.scripts["10.5.0.60"]; !strings.Contains(got, "STORAGE='10.5.0.1:"+storage+"'") {
+		t.Errorf("the management server got %q", got)
+	}
+	if first := runner.commands[0]; !strings.HasSuffix(first, "destroy "+env.Name+"-host1") {
+		t.Errorf("the host must stop first, got %q", runner.commands)
 	}
 }

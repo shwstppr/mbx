@@ -18,11 +18,15 @@
 package state
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/shapeblue/mbx/internal/errkind"
 )
 
 func write(t *testing.T, path, content string) {
@@ -52,8 +56,8 @@ func TestListLegacy(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Env{
-		{Name: "qa12-my-test-2fcd26d4-kvm", Kind: "qa", Slot: 12, Hypervisor: "kvm", VMs: []string{"a-mgmt1", "a-host1"}},
-		{Name: "dev1-feature-xcp", Kind: "dev", Slot: 1, Hypervisor: "xcp"},
+		{Name: "qa12-my-test-2fcd26d4-kvm", Kind: "qa", Slot: 12, Hypervisor: "kvm", VMs: []VM{{"a-mgmt1", []Role{Management}}, {"a-host1", []Role{Host}}}},
+		{Name: "dev1-feature-xcp", Kind: "dev", Slot: 1, Hypervisor: "xcp", VMs: []VM{}},
 	}
 	if !reflect.DeepEqual(envs, want) {
 		t.Errorf("got  %+v\nwant %+v", envs, want)
@@ -62,7 +66,7 @@ func TestListLegacy(t *testing.T) {
 
 func TestSaveAndLoad(t *testing.T) {
 	store := Store{Dir: t.TempDir()}
-	env := Env{Name: "anything", Kind: "qa", Slot: 3, Hypervisor: "kvm", VMs: []string{"vm1"}}
+	env := Env{Name: "anything", Kind: "qa", Slot: 3, Hypervisor: "kvm", VMs: []VM{{"vm1", []Role{Management, Host}}}}
 	if err := store.Save(env); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +76,7 @@ func TestSaveAndLoad(t *testing.T) {
 		t.Errorf("got %+v, %v, want %+v", got, err, env)
 	}
 	files, _ := os.ReadDir(filepath.Join(store.Dir, "anything"))
-	if len(files) != 1 {
+	if len(files) != 3 {
 		t.Errorf("temporary files were left behind: %v", files)
 	}
 }
@@ -91,5 +95,38 @@ func TestLoadErrors(t *testing.T) {
 		if _, err := (Store{Dir: dir}).Load(name); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got error %v, want %q", name, err, want)
 		}
+	}
+}
+
+func TestCreateUsesFreeSlots(t *testing.T) {
+	store := Store{Dir: filepath.Join(t.TempDir(), "new")}
+	create := func(kind string, taken ...int) (Env, error) {
+		return store.Create(Env{Kind: kind, Hypervisor: "kvm"}, taken, func(env *Env) {
+			env.Name = fmt.Sprintf("%s%d-a-kvm", env.Kind, env.Slot)
+		})
+	}
+	// Slots are shared by all kinds, and 2 is in use outside the store
+	for i, want := range []string{"qa1-a-kvm", "dev3-a-kvm", "qa4-a-kvm"} {
+		env, err := create([]string{"qa", "dev", "qa"}[i], 2)
+		if err != nil || env.Name != want || env.Version != Version {
+			t.Errorf("got %q, %v, want %q", env.Name, err, want)
+		}
+	}
+	if err := store.Remove("dev3-a-kvm"); err != nil {
+		t.Fatal(err)
+	}
+	if env, err := create("qa", 2); err != nil || env.Slot != 3 {
+		t.Errorf("a free slot is not used again: %+v, %v", env, err)
+	}
+	for range Slots - 4 {
+		if _, err := create("qa", 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := create("qa", 2); !errors.Is(err, errkind.ErrConflict) {
+		t.Errorf("got %v when all slots are in use", err)
+	}
+	if envs, err := store.List(); err != nil || len(envs) != Slots-1 {
+		t.Errorf("got %d environments, %v", len(envs), err)
 	}
 }

@@ -40,10 +40,11 @@ const (
 
 // VM is a VM of an environment as it is now.
 type VM struct {
-	Name  string `json:"name"`
-	State string `json:"state"`
-	IP    string `json:"ip,omitempty"`
-	URL   string `json:"url,omitempty"`
+	Name  string       `json:"name"`
+	Roles []state.Role `json:"roles,omitempty"`
+	State string       `json:"state"`
+	IP    string       `json:"ip,omitempty"`
+	URL   string       `json:"url,omitempty"`
 }
 
 // EnvStatus is an environment with its VMs as they are now.
@@ -91,8 +92,9 @@ func (c *Core) List(ctx context.Context) (*Listing, error) {
 
 func (c *Core) envStatus(ctx context.Context, env state.Env, defined map[string]bool) EnvStatus {
 	status := EnvStatus{Env: env, VMs: []VM{}}
-	for _, name := range env.VMs {
-		vm := c.vmStatus(ctx, name, defined)
+	for _, envVM := range env.VMs {
+		name := envVM.Name
+		vm := c.vmStatus(ctx, envVM, defined)
 		status.VMs = append(status.VMs, vm)
 		// vCenter is a nested VM on the first ESXi host
 		if env.Hypervisor == "vmw" && strings.HasSuffix(name, "-host1") && vm.State == Running {
@@ -119,9 +121,9 @@ func (c *Core) vcenterStatus(ctx context.Context, name, host string) VM {
 	return vm
 }
 
-func (c *Core) vmStatus(ctx context.Context, name string, defined map[string]bool) VM {
-	vm := VM{Name: name, State: Missing}
-	running, ok := defined[name]
+func (c *Core) vmStatus(ctx context.Context, envVM state.VM, defined map[string]bool) VM {
+	vm := VM{Name: envVM.Name, Roles: envVM.Roles, State: Missing}
+	running, ok := defined[vm.Name]
 	if !ok {
 		return vm
 	}
@@ -130,8 +132,8 @@ func (c *Core) vmStatus(ctx context.Context, name string, defined map[string]boo
 		return vm
 	}
 	vm.State = Running
-	vm.IP = infra.LookupIP(ctx, c.runner, name)
-	if vm.IP != "" && strings.Contains(name, "-mgmt") {
+	vm.IP = infra.LookupIP(ctx, c.runner, vm.Name)
+	if vm.IP != "" && envVM.Has(state.Management) {
 		vm.URL = "http://" + vm.IP + ":8080/client"
 	}
 	return vm

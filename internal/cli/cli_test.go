@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -32,10 +33,21 @@ import (
 	"github.com/shapeblue/mbx/internal/infra"
 )
 
+// isolate keeps a test away from the VMs, storage and config of this machine.
+func isolate(t *testing.T, root string) {
+	t.Helper()
+	config := filepath.Join(t.TempDir(), "config.toml")
+	content := fmt.Sprintf("libvirt_uri = \"test:///default\"\nnfs_dir = %q\n", t.TempDir())
+	if err := os.WriteFile(config, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MBX_ROOT", root)
+	t.Setenv("MBX_CONFIG", config)
+}
+
 func run(t *testing.T, args ...string) (code int, stdout, stderr string, legacy []string) {
 	t.Helper()
-	t.Setenv("MBX_ROOT", t.TempDir())
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolate(t, t.TempDir())
 	old := execLegacy
 	defer func() { execLegacy = old }()
 	execLegacy = func(_ string, args []string) error { legacy = args; return nil }
@@ -60,8 +72,7 @@ func installation(t *testing.T, script string) {
 	if err := os.WriteFile(filepath.Join(root, "mbx-legacy"), []byte("#!/bin/bash\n"+script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("MBX_ROOT", root)
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolate(t, root)
 }
 
 // call runs mbx and decodes its JSON output.
@@ -94,7 +105,10 @@ func TestJSONErrors(t *testing.T) {
 		{[]string{"job", "status"}, exitUsage, "usage"},
 		{[]string{"job", "nonsense", "x"}, exitUsage, "usage"},
 		{[]string{"job", "status", "x"}, exitNotFound, "not_found"},
-		{[]string{"deploy"}, exitError, "failed"},
+		{[]string{"upgrade"}, exitError, "failed"},
+		{[]string{"deploy", "a", "--hostcount=3"}, exitUsage, "usage"},
+		{[]string{"deploy", "a", "b", "c", "d", "e"}, exitUsage, "usage"},
+		{[]string{"dev", "a", "--nope"}, exitUsage, "usage"},
 	} {
 		code, result, _ := call(t, test.args...)
 		failure, _ := result["error"].(map[string]any)
@@ -106,8 +120,8 @@ func TestJSONErrors(t *testing.T) {
 
 func TestLegacyJSONKeepsStdoutClean(t *testing.T) {
 	installation(t, `echo "progress $*"`)
-	code, result, stderr := call(t, "deploy", "env", "--json")
-	if code != exitOK || result["result"] != "ok" || stderr != "progress deploy env\n" {
+	code, result, stderr := call(t, "upgrade", "env", "--json")
+	if code != exitOK || result["result"] != "ok" || stderr != "progress upgrade env\n" {
 		t.Errorf("got code %d, %v, stderr %q", code, result, stderr)
 	}
 }
@@ -120,7 +134,7 @@ func TestBackgroundJob(t *testing.T) {
 		code  int
 		state string
 	}{"good": {exitOK, "succeeded"}, "bad": {exitError, "failed"}} {
-		code, job, _ := call(t, "deploy", name, "--background")
+		code, job, _ := call(t, "upgrade", name, "--background")
 		id, _ := job["id"].(string)
 		if code != exitOK || id == "" {
 			t.Fatalf("got code %d, %v", code, job)
@@ -132,7 +146,7 @@ func TestBackgroundJob(t *testing.T) {
 			t.Errorf("%s: got %v", name, job)
 		}
 		var log bytes.Buffer
-		if Run(context.Background(), []string{"job", "logs", id}, &log, &log); !strings.HasPrefix(log.String(), "log deploy "+name+"\n") {
+		if Run(context.Background(), []string{"job", "logs", id}, &log, &log); !strings.HasPrefix(log.String(), "log upgrade "+name+"\n") {
 			t.Errorf("%s: got log %q", name, log.String())
 		}
 	}
@@ -178,6 +192,18 @@ func TestPackageOptions(t *testing.T) {
 	}
 }
 
+func TestOtherHypervisorsUseLegacy(t *testing.T) {
+	for _, test := range []struct{ args, want string }{
+		{"deploy a mbxt-kvm-el8 mbxt-vmware8 http://r --hostcount=1", "deploy a mbxt-kvm-el8 mbxt-vmware8 http://r --hostcount=1"},
+		{"deploy --hostcount 1 a --host-template mbxt-xcpng83", "deploy a mbxt-kvm-el8 mbxt-xcpng83 " + defaultRepo + " --hostcount=1"},
+		{"dev a mbxt-vmware8", "dev a mbxt-vmware8"},
+	} {
+		if code, _, errOut, legacy := run(t, strings.Fields(test.args)...); code != exitOK || strings.Join(legacy, " ") != test.want {
+			t.Errorf("%s: got code %d, %q, %s", test.args, code, legacy, errOut)
+		}
+	}
+}
+
 func TestUnknownCommand(t *testing.T) {
 	code, out, errOut, legacy := run(t, "nonsense")
 	if code != exitUsage || out != "" || !strings.Contains(errOut, `"nonsense"`) || legacy != nil {
@@ -186,7 +212,7 @@ func TestUnknownCommand(t *testing.T) {
 }
 
 func TestLegacyCommandsKeepTheirArguments(t *testing.T) {
-	args := []string{"deploy", "my env", "--hostcount=1", ""}
+	args := []string{"upgrade", "my env", "--x=1", ""}
 	if code, _, _, legacy := run(t, args...); code != exitOK || !reflect.DeepEqual(legacy, args) {
 		t.Errorf("got code %d, legacy %q", code, legacy)
 	}
