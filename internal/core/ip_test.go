@@ -30,10 +30,27 @@ import (
 	"github.com/shapeblue/mbx/internal/infra"
 )
 
+const netXML = "virsh -c test:/// net-dumpxml monkeynet"
+
+func dumpXML(prefix string) string {
+	return "<network><ip address='" + prefix + ".0.1' netmask='255.255.0.0'></ip></network>"
+}
+
+func TestReserveIPOnOtherNetwork(t *testing.T) {
+	core := newCore(t, fakeRunner{netXML: dumpXML("10.9")}, nil)
+	got, err := core.ReserveIP(context.Background(), "veeam", "", "")
+	if err != nil || got.IP.String() != "10.9.0.2" {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if _, err := core.ReserveIP(context.Background(), "minio", "172.20.0.5", ""); !errors.Is(err, errkind.ErrUsage) {
+		t.Errorf("an address of another network: got %v", err)
+	}
+}
+
 func TestReserveIP(t *testing.T) {
 	ctx := context.Background()
 	// 172.20.0.3 is in use by something that has no reservation
-	core := newCore(t, fakeRunner{"ping -c 1 -W 1 172.20.0.3": ""}, nil)
+	core := newCore(t, fakeRunner{netXML: dumpXML("172.20"), "ping -c 1 -W 1 172.20.0.3": ""}, nil)
 	for _, test := range []struct {
 		name, ip, mac, want string
 		err                 error
@@ -69,7 +86,7 @@ func TestReserveIP(t *testing.T) {
 }
 
 func TestReserveIPAtTheSameTime(t *testing.T) {
-	core := newCore(t, fakeRunner{}, nil)
+	core := newCore(t, fakeRunner{netXML: dumpXML("172.20")}, nil)
 	var wg sync.WaitGroup
 	for _, name := range strings.Fields("a b c d e f g h i j") {
 		wg.Add(1)
@@ -88,7 +105,7 @@ func TestReserveIPAtTheSameTime(t *testing.T) {
 }
 
 func TestReserveIPFailsWithDHCP(t *testing.T) {
-	core := newCore(t, fakeRunner{}, nil)
+	core := newCore(t, fakeRunner{netXML: dumpXML("172.20")}, nil)
 	if _, err := core.ReserveIP(context.Background(), "veeam", "", "52:54:00:00:00:01"); err == nil {
 		t.Error("expected an error")
 	}
@@ -135,7 +152,7 @@ func TestReserveIPUpdatesLibvirt(t *testing.T) {
 		t.Fatal(err, driver.seen)
 	}
 	want := "<host mac='52:54:00:aa:00:01' name='veeam' ip='172.20.0.2'/>"
-	if !strings.Contains(driver.seen[0], want) {
-		t.Errorf("%s is not in the network:\n%s", want, driver.seen[0])
+	if !strings.Contains(driver.seen[len(driver.seen)-1], want) {
+		t.Errorf("%s is not in the network:\n%s", want, driver.seen[len(driver.seen)-1])
 	}
 }

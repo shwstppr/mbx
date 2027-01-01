@@ -35,7 +35,7 @@ mbx and its DHCP server do not give these addresses to anything else.
 
 Commands:
   list                                     show the reserved addresses
-  reserve <name> [--ip <ip>] [--mac <mac>] reserve an address, 172.20.0.2 to 172.20.0.49
+  reserve <name> [--ip <ip>] [--mac <mac>] reserve an address that ends in .2 to .49
   release <name or ip>                     give an address back
 
 Without --ip the first free address is used. Set the address in the VM itself, or pass
@@ -75,7 +75,7 @@ func (a *app) ip(ctx context.Context, args []string) error {
 		}
 		fmt.Fprintln(a.stdout, reservation.IP)
 		if reservation.MAC == "" {
-			fmt.Fprintln(a.stderr, "Set it in the VM, with netmask 255.255.0.0 and gateway and DNS server 172.20.0.1")
+			fmt.Fprintln(a.stderr, "Set it in the VM, with netmask 255.255.0.0 and as gateway and DNS server the address that ends in .0.1")
 		}
 		return nil
 	case "release":
