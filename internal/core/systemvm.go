@@ -20,8 +20,12 @@ package core
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
+	"crypto/sha256"
 	"crypto/sha512"
+	"encoding/hex"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
@@ -38,7 +42,7 @@ const systemVMDir = "/usr/share/cloudstack-management/templates/systemvm/"
 type systemVMTemplate struct {
 	file     string
 	url      string
-	checksum string // SHA-512
+	checksum string // the kind depends on its length, see checksumOf
 }
 
 // seedSystemVMTemplate gives the management server the template that it needs for
@@ -97,7 +101,11 @@ func (c *Core) downloadTemplate(ctx context.Context, template systemVMTemplate) 
 		return "", err
 	}
 	path := filepath.Join(dir, template.file)
-	return path, c.download(ctx, template.url, path, template.checksum, sha512.New)
+	newHash := checksumOf(template.checksum)
+	if newHash == nil {
+		return "", fmt.Errorf("%s has an unknown kind of checksum: %q", template.url, template.checksum)
+	}
+	return path, c.download(ctx, template.url, path, template.checksum, newHash)
 }
 
 // cache returns the directory for downloads of a kind.
@@ -107,4 +115,18 @@ func (c *Core) cache(kind string) (string, error) {
 	}
 	base, err := os.UserCacheDir()
 	return filepath.Join(base, "mbx", kind), err
+}
+
+// checksumOf returns the hash that makes checksums of this length, or nil. CloudStack 4.20
+// and older have MD5, and newer versions SHA-512.
+func checksumOf(checksum string) func() hash.Hash {
+	switch len(checksum) {
+	case hex.EncodedLen(md5.Size):
+		return md5.New
+	case hex.EncodedLen(sha256.Size):
+		return sha256.New
+	case hex.EncodedLen(sha512.Size):
+		return sha512.New
+	}
+	return nil
 }

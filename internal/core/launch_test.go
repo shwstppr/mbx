@@ -19,6 +19,7 @@ package core
 
 import (
 	"context"
+	"crypto/md5"
 	"crypto/sha512"
 	"errors"
 	"fmt"
@@ -131,5 +132,32 @@ func TestParseSystemVMMetadata(t *testing.T) {
 	}
 	if _, err := parseSystemVMMetadata("[vmware]\nchecksum = 12\ndownloadurl = https://x/vm.ova\n"); err == nil {
 		t.Error("expected an error")
+	}
+}
+
+// CloudStack 4.20 has MD5 checksums.
+func TestDownloadTemplateChecksums(t *testing.T) {
+	core, _ := deployCore(t)
+	metadata, downloads := serveTemplate(t, "template")
+	template, err := parseSystemVMMetadata(metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		checksum string
+		ok       bool
+	}{
+		{fmt.Sprintf("%x", md5.Sum([]byte("template"))), true},
+		{fmt.Sprintf("%x", md5.Sum([]byte("other"))), false},
+		{"12", false},
+	} {
+		core.cacheDir = t.TempDir()
+		template.checksum = test.checksum
+		if _, err := core.downloadTemplate(context.Background(), template); (err == nil) != test.ok {
+			t.Errorf("%s: got %v", test.checksum, err)
+		}
+	}
+	if downloads.Load() != 2 {
+		t.Errorf("downloaded %d times", downloads.Load())
 	}
 }
