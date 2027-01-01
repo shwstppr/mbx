@@ -305,8 +305,9 @@ func (s Store) Wait(ctx context.Context, id string) (Job, error) {
 	}
 }
 
-// Logs copies the log of a job to w. With follow it goes on until the job ends.
-func (s Store) Logs(ctx context.Context, id string, follow bool, w io.Writer) error {
+// Logs copies the log of a job to w, or only its last lines if tail is not negative.
+// With follow it goes on until the job ends.
+func (s Store) Logs(ctx context.Context, id string, follow bool, tail int, w io.Writer) error {
 	if _, err := s.Get(id); err != nil {
 		return err
 	}
@@ -315,6 +316,11 @@ func (s Store) Logs(ctx context.Context, id string, follow bool, w io.Writer) er
 		return err
 	}
 	defer log.Close()
+	if tail >= 0 {
+		if err := seekLines(log, tail); err != nil {
+			return err
+		}
+	}
 	for {
 		// Checked before copying, so that the last lines are not missed
 		job, err := s.Get(id)
@@ -333,6 +339,37 @@ func (s Store) Logs(ctx context.Context, id string, follow bool, w io.Writer) er
 		case <-time.After(pollInterval):
 		}
 	}
+}
+
+// seekLines moves to the start of the last n lines of a file.
+func seekLines(file *os.File, n int) error {
+	end, err := file.Seek(0, io.SeekEnd)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return nil
+	}
+	block := make([]byte, 64*1024)
+	last := end - 1 // the newline there ends the last line, and starts no other
+	for start := end; start > 0; {
+		size := min(start, int64(len(block)))
+		start -= size
+		if _, err := file.ReadAt(block[:size], start); err != nil {
+			return err
+		}
+		for i := size - 1; i >= 0; i-- {
+			if block[i] != '\n' || start+i == last {
+				continue
+			}
+			if n--; n == 0 {
+				_, err := file.Seek(start+i+1, io.SeekStart)
+				return err
+			}
+		}
+	}
+	_, err = file.Seek(0, io.SeekStart)
+	return err
 }
 
 // redact hides the values of arguments that are secrets.

@@ -19,6 +19,8 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"strings"
@@ -34,8 +36,12 @@ const jobUsage = `Usage: mbx job <command>
 Commands:
   list                show all jobs
   status <id>         show one job
-  logs <id> [-f]      print the log of a job, with -f until the job ends
+  logs <id>           print the log of a job
+    -f, --follow        until the job ends
+    --tail <lines>      only the last lines
   wait <id>           wait for a job, and fail if it did not succeed
+    --timeout <time>    at most this long, such as 90s or 20m. The job goes on, and
+                        the exit code is 4
   cancel <id>         stop a job and wait until it has cleaned up
 
 The state of a job is running, succeeded, failed, cancelled, or lost when it was
@@ -75,11 +81,26 @@ func (a *app) job(ctx context.Context, args []string) error {
 	if command == "list" && len(args) == 0 {
 		return a.jobList()
 	}
-	follow := command == "logs" && len(args) == 2 && (args[1] == "-f" || args[1] == "--follow")
-	if len(args) != 1 && !follow {
+	id, follow, tail, timeout := "", false, -1, time.Duration(0)
+	flags := flag.NewFlagSet("job", flag.ContinueOnError)
+	switch command {
+	case "logs":
+		flags.BoolVar(&follow, "f", false, "")
+		flags.BoolVar(&follow, "follow", false, "")
+		flags.IntVar(&tail, "tail", -1, "")
+	case "wait":
+		flags.DurationVar(&timeout, "timeout", 0, "")
+	}
+	if err := parseMixed(flags, args, &id); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprint(a.stdout, jobUsage)
+			return nil
+		}
+		return fmt.Errorf("%w, see 'mbx job help'", err)
+	}
+	if id == "" || timeout < 0 {
 		return fmt.Errorf("%w: see 'mbx job help'", errkind.ErrUsage)
 	}
-	id := args[0]
 	switch command {
 	case "status":
 		job, err := a.jobs.Get(id)
@@ -91,9 +112,17 @@ func (a *app) job(ctx context.Context, args []string) error {
 		if a.json {
 			return fmt.Errorf("%w: job logs has no JSON output", errkind.ErrUsage)
 		}
-		return a.jobs.Logs(ctx, id, follow, a.stdout)
+		return a.jobs.Logs(ctx, id, follow, tail, a.stdout)
 	case "wait":
-		job, err := a.jobs.Wait(ctx, id)
+		waiting, cancel := ctx, context.CancelFunc(func() {})
+		if timeout > 0 {
+			waiting, cancel = context.WithTimeout(ctx, timeout)
+		}
+		defer cancel()
+		job, err := a.jobs.Wait(waiting, id)
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%w: job %s is still running after %v", errkind.ErrConflict, id, timeout)
+		}
 		if err != nil {
 			return err
 		}
