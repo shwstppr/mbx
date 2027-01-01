@@ -132,9 +132,22 @@ BUILD_RELEASE=$(build_release "$BUILD_TIME" "$ACS_BRANCH" "$PR_ID" "$COMMIT")
 
 export VERSION=$(grep '<version>' pom.xml | head -2 | tail -1 | cut -d'>' -f2 |cut -d'<' -f1)
 echo "Package version: $VERSION, build: $BUILD_RELEASE"
+# For the build.json that mbx writes. Not in /jenkins, which is emptied at the end
+printf '%s\n' "$COMMIT" "$VERSION" "$BUILD_RELEASE" > /output/build-info
 export BASE_VERSION=$(echo $VERSION | awk -F . '{print $1"."$2}')
 export ACS_BUILD_OPTS="-Dnoredist -Dnonoss"
-export MAVEN_OPTS="-Xmx4096m -XX:MaxPermSize=800m"
+export MAVEN_OPTS="-Xmx4096m"
+
+if [[ $DISTRO == "simulator" ]]; then
+  # The same build as in the CI of CloudStack, and what its PR preview needs of that
+  mvn -B -P developer,systemvm -Dsimulator clean install -DskipTests=true -T"$(nproc)" $FLAGS
+  (cd ui && npm install && npm run build)
+  rm -f client/target/original-cloud-client-ui-*.jar
+  cp -r --parents client/target/cloud-client-ui-*.jar client/target/{lib,conf,utilities} developer/target/db \
+    developer/developer-prefill.sql utils/conf tools/marvin/dist engine/schema/dist setup/dev ui/dist test/integration /output/
+  printf '%s\ncommit %s\n' "$GIT_REPO ${PR_ID:+PR }${PR_ID:-$ACS_BRANCH}" "$COMMIT" > /output/PR_INFO
+  exit 0
+fi
 
 LIBS=NONOSS
 if [ ! -d "$LIBS/.git" ]; then
