@@ -22,34 +22,6 @@ set -e
 source "$(dirname "$0")/build-version.sh"
 BUILD_TIME="${BUILD_TIME:-$(date -u +%Y%m%d%H%M%S)}"
 
-# Cleanup function on failure
-cleanup_on_failure() {
-    local exit_code=$?
-    if [ $exit_code -ne 0 ]; then
-        echo "=== BUILD FAILED (exit code: $exit_code) ==="
-        echo "Cleaning up /jenkins and /output directories..."
-        # Move to root before cleanup
-        cd /
-        # Cleanup /jenkins directory
-        if [ -d "/jenkins" ]; then
-            echo "Cleaning /jenkins directory..."
-            rm -rf /jenkins/*
-            echo "/jenkins directory cleaned up."
-        fi
-        # Cleanup /output directory
-        if [ -d "/output" ]; then
-            echo "Cleaning /output directory..."
-            rm -rf /output/*
-            echo "/output directory cleaned up."
-        fi
-        echo "=== CLEANUP COMPLETED ==="
-    fi
-    exit $exit_code
-}
-
-# Set trap to cleanup on any error or exit
-trap cleanup_on_failure ERR EXIT
-
 if [[ $DISTRO == "debian" ]]; then
   locale-gen en_US.UTF-8
   update-locale
@@ -63,23 +35,8 @@ echo "PR ID: $PR_ID"
 echo "ACS Branch: $ACS_BRANCH"
 echo "Distro: $DISTRO"
 echo "Flags: $FLAGS"
-if [[ -n "${GITHUB_TOKEN:-}" ]]; then
-  echo "GitHub token: configured"
-else
-  echo "GitHub token: not set"
-fi
-
-git_auth_args=()
-curl_auth_args=()
-if [[ -n "${GITHUB_TOKEN:-}" ]]; then
-  github_git_auth_b64="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
-  git_auth_args=(-c "http.https://github.com/.extraheader=Authorization: Basic $github_git_auth_b64")
-  curl_auth_args=(-H "Authorization: Bearer $GITHUB_TOKEN")
-fi
-
-run_git() {
-  git "${git_auth_args[@]}" "$@"
-}
+# mbx puts the GitHub token, if any, in ~/.netrc, which git and curl read by
+# themselves. Never handle it here: this script is traced into the build log.
 
 export ROOT=/jenkins
 cd $ROOT
@@ -102,34 +59,34 @@ fi
 
 # Fetch the repository
 echo "Fetching repository from https://github.com/$GIT_REPO.git"
-run_git reset --hard
-run_git clean -fd
-run_git fetch origin --depth=1 --progress
+git reset --hard
+git clean -fd
+git fetch origin --depth=1 --progress
 
 if [[ "${PR_ID}" != "" ]]; then
   # Find base branch
   # and the PR's own commit to identify the build, as the PR is merged locally below
-  read -r BASE COMMIT <<< "$(curl "${curl_auth_args[@]}" https://api.github.com/repos/$GIT_REPO/pulls/$PR_ID | jq -r '"\(.base.ref) \(.head.sha)"')"
-  run_git checkout ${BASE}
+  read -r BASE COMMIT <<< "$(curl -s --netrc-optional https://api.github.com/repos/$GIT_REPO/pulls/$PR_ID | jq -r '"\(.base.ref) \(.head.sha)"')"
+  git checkout ${BASE}
 else
   # For regular branches/tags
   echo "Fetching and checking out: $ACS_BRANCH"
-  if run_git ls-remote --heads origin "$ACS_BRANCH" | grep -q "$ACS_BRANCH"; then
+  if git ls-remote --heads origin "$ACS_BRANCH" | grep -q "$ACS_BRANCH"; then
       # It's a branch
-    if [ "$(run_git rev-parse --abbrev-ref HEAD)" = "$ACS_BRANCH" ]; then
+    if [ "$(git rev-parse --abbrev-ref HEAD)" = "$ACS_BRANCH" ]; then
           echo "Already on branch $ACS_BRANCH, pulling latest changes with rebase..."
-      run_git pull --rebase origin "$ACS_BRANCH"
+      git pull --rebase origin "$ACS_BRANCH"
       else
-      run_git fetch origin "$ACS_BRANCH:$ACS_BRANCH" --depth=1 --progress
-      run_git checkout "$ACS_BRANCH"
+      git fetch origin "$ACS_BRANCH:$ACS_BRANCH" --depth=1 --progress
+      git checkout "$ACS_BRANCH"
       fi
-  elif run_git ls-remote --tags origin "$ACS_BRANCH" | grep -q "$ACS_BRANCH"; then
+  elif git ls-remote --tags origin "$ACS_BRANCH" | grep -q "$ACS_BRANCH"; then
       # It's a tag
-    run_git fetch origin "refs/tags/$ACS_BRANCH:refs/tags/$ACS_BRANCH" --depth=1 --progress
-    run_git checkout "refs/tags/$ACS_BRANCH"
+    git fetch origin "refs/tags/$ACS_BRANCH:refs/tags/$ACS_BRANCH" --depth=1 --progress
+    git checkout "refs/tags/$ACS_BRANCH"
   else
       # Try to fetch as commit SHA
-    run_git checkout "$ACS_BRANCH"
+    git checkout "$ACS_BRANCH"
   fi
   COMMIT=$(git rev-parse HEAD)
 fi
@@ -147,7 +104,7 @@ if [[ "${PR_ID}" != "" ]]; then
   # common ancestor with the fully-fetched PR history.
   if [ -f .git/shallow ]; then
     echo "Repository is shallow, unshallowing before merging PR..."
-    run_git fetch origin --unshallow --progress
+    git fetch origin --unshallow --progress
   fi
 
   sed -i 's/^repoName=.*/repoName=cloudstack/g' tools/git/git-pr
@@ -227,9 +184,12 @@ else
     el7)
       bash -x package.sh -p noredist -o rhel7 -d centos7 --release $BUILD_RELEASE
       ;;
-    el8|el9)
+    el8)
       ln -sf /usr/bin/python2 /usr/bin/python
       bash -x package.sh -p noredist -o rhel8 -d centos8 --release $BUILD_RELEASE
+      ;;
+    el9)
+      bash -x package.sh -p noredist -d el9 --release $BUILD_RELEASE
       ;;
   esac
 
@@ -255,9 +215,4 @@ fi
 
 rm -rf $ROOT/*
 
-# If we reach here, the build was successful
-# Disable the cleanup trap for successful builds
-trap - ERR EXIT
-
 echo "=== BUILD COMPLETED SUCCESSFULLY ==="
-echo "Packages available in /output directory"

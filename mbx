@@ -260,12 +260,12 @@ package() {
     echo "Error: No UUID generation method available. Please install 'uuid' package."
     exit 1
   fi
-  packaging_dir="/tmp/mbx/cloudstack/$uuid"
 
   # TODO: Build all simultaniously
   case "$distro" in
     el7) image_name="ghcr.io/shapeblue/centos7-cloudstack-builder";;
-    el8|el9) image_name="ghcr.io/shapeblue/centos8-cloudstack-builder";;
+    el8) image_name="ghcr.io/shapeblue/centos8-cloudstack-builder";;
+    el9) image_name="ghcr.io/shapeblue/rocky9-cloudstack-builder";;
     debian) image_name="ghcr.io/shapeblue/ubuntu-cloudstack-builder";;
     *) echo "Unknown distro" && exit 1;;
   esac
@@ -283,22 +283,19 @@ package() {
   uuid=`uuid`
   container_name="builder-$uuid"
 
-  # Create output directory
-  rm -rf $output_dir/* || true
-  mkdir "$output_dir" || true
+  # Build into a staging directory, so that a failed build leaves the last good one alone
+  build_container=$container_name
+  build_image=$image_name
+  build_staging="$output_dir.building-$uuid"
+  build_packaging_dir=$(mktemp -d -t mbx-build-XXXXXX)
+  trap cleanup_build EXIT
+  trap 'exit 130' INT TERM
+  mkdir -p "$build_staging"
 
-  # Run container with git repo details as environment variables
   docker run -d \
-    -v $packaging_dir:/jenkins \
-    -v "$output_dir:/output" \
+    -v "$build_packaging_dir:/jenkins" \
+    -v "$build_staging:/output" \
     "${cache_args[@]}" \
-    -e "GIT_REPO=$repo" \
-    -e "GIT_TAG=$tag" \
-    -e "PR_ID=$pr_id" \
-    -e "ACS_BRANCH=$tag" \
-    -e "DISTRO=$distro" \
-    -e "GITHUB_TOKEN=$github_token" \
-    -e "FLAGS='$maven_flags'" \
     --name "$container_name" \
     "$image_name" \
     /usr/sbin/sshd -D -p 22
@@ -311,18 +308,65 @@ package() {
     sleep 2
   done
 
+  # The token goes through stdin to a file, to keep it out of the build log, the
+  # process list and the container's metadata
+  if [[ -n "$github_token" ]]; then
+    printf 'machine %s login x-access-token password %s\n' github.com "$github_token" api.github.com "$github_token" | \
+      issh root@"$builder_ip" "umask 077 && cat > /root/.netrc"
+  fi
+
   iscp $ROOT/files/build.sh $ROOT/files/build-version.sh root@$builder_ip://jenkins/
 
   issh root@"$builder_ip" \
-    GIT_REPO="$repo" GIT_TAG="$tag" PR_ID="$pr_id" ACS_BRANCH="$tag" DISTRO="$distro" GITHUB_TOKEN="$github_token" FLAGS="'$maven_flags'" \
+    GIT_REPO="$repo" GIT_TAG="$tag" PR_ID="$pr_id" ACS_BRANCH="$tag" DISTRO="$distro" FLAGS="'$maven_flags'" \
     bash -x /jenkins/build.sh
 
+  publish_build "$build_staging" "$output_dir"
   echo "Packages can be found at $output_dir"
+}
 
-  # Cleanup
-  docker kill $container_name
-  docker rm $container_name
-  # rm -rf $packaging_dir || true
+# Deletes the contents of a build directory, which can be owned by the container's root user
+empty_build_dir() {
+  docker run --rm -v "$1:/dir" --entrypoint find "$build_image" /dir -mindepth 1 -delete
+}
+
+# Replaces the previous build with the new one
+publish_build() {
+  local staging=$1
+  local output
+  output=$(realpath -m "$2")
+  if [[ -z "$(find "$staging" -maxdepth 1 \( -name '*.rpm' -o -name '*.deb' \) -print -quit)" ]]; then
+    echo "Error: the build finished but made no packages" >&2
+    return 1
+  fi
+  docker exec "$build_container" chown -R "$(id -u):$(id -g)" /output
+  local previous="$output.previous-$uuid"
+  if [[ -e "$output" ]]; then
+    mv "$output" "$previous"
+  fi
+  mv "$staging" "$output"
+  if [[ -e "$previous" ]]; then
+    empty_build_dir "$previous"
+    rmdir "$previous"
+  fi
+}
+
+# Runs whether the build worked, failed or was interrupted
+cleanup_build() {
+  local exit_code=$?
+  trap - EXIT
+  set +e
+  docker rm -f "$build_container" >/dev/null 2>&1
+  for dir in "$build_staging" "$build_packaging_dir"; do
+    if [[ -d "$dir" ]]; then
+      empty_build_dir "$dir"
+      rmdir "$dir"
+    fi
+  done
+  if [[ $exit_code -ne 0 ]]; then
+    echo "Build failed (exit code $exit_code), any previous packages were kept" >&2
+  fi
+  exit $exit_code
 }
 
 # Makes sure the host Maven cache dir is usable for a build, re-creating it when
