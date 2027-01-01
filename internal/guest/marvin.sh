@@ -25,6 +25,9 @@ python3.12 -m venv /marvin/venv
 work=$(mktemp -d)
 tar xzf "$(ls /usr/share/cloudstack-marvin/*arvin*.tar.gz | head -1)" -C "$work"
 sed -i -E 's/-SNAPSHOT//g; s/"nose[ >=.0-9]*"/"pynose"/; /"ipmisim/d' "$work"/*arvin-*/setup.py
+# CloudStack encodes ~ when it checks a signature, and Python has not since 3.7, so requests
+# with one in a URL would be refused
+sed -i 's/).replace("+", "%20")\]/).replace("+", "%20").replace("~", "%7E")]/' "$work"/*arvin-*/marvin/cloudstackConnection.py
 /marvin/venv/bin/pip install "setuptools<81" wheel
 /marvin/venv/bin/pip install "$work"/*arvin-*/
 # It asks for pycrypto, which is dead. Marvin has its replacement already

@@ -1,4 +1,4 @@
-OVPN_DATA="/export/monkeybox/vpn/ovpn-data"
+OVPN_DATA="$(cd "$(dirname "$0")" && pwd)/ovpn-data"
 SERVER="192.168.1.100"
 
 if [ -z $(ls -A $OVPN_DATA) ]; then
