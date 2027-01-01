@@ -55,6 +55,8 @@ func (r *noseRunner) Run(ctx context.Context, command infra.Command) error {
 	switch {
 	case strings.Contains(string(script), "find ."):
 		io.WriteString(command.Output, "component/test_c\nsmoke/test_a\nsmoke/test_crash\n")
+	case strings.Contains(string(script), "registerUserKeys"):
+		r.ran = append(r.ran, "keys")
 	case strings.Contains(string(script), "--with-xunit"):
 		r.ran = append(r.ran, line)
 	case strings.HasPrefix(string(script), "cat"):
@@ -112,6 +114,9 @@ func TestTest(t *testing.T) {
 	if err != nil || report.Passed != 2 || report.Failed != 4 || report.Skipped != 2 || len(report.Tests) != 8 {
 		t.Fatalf("got %+v, %v", report, err)
 	}
+	if runner.ran[0] != "keys" {
+		t.Error("the keys must be made first")
+	}
 	if got := report.Tests[1]; got.File != "smoke/test_a" || got.Name != "test_02" || got.Message != "no VM" || got.Seconds != 2 {
 		t.Errorf("got %+v", got)
 	}
@@ -119,8 +124,8 @@ func TestTest(t *testing.T) {
 		t.Errorf("got message %q", got)
 	}
 	for _, want := range []string{"TAGS=advanced,required_hardware=false", "ZONE=zim1", "HYPERVISOR=simulator", "FILE=smoke/test_a", "LIMIT=60"} {
-		if !strings.Contains(runner.ran[0], want) {
-			t.Errorf("no %s in %s", want, runner.ran[0])
+		if !strings.Contains(runner.ran[1], want) {
+			t.Errorf("no %s in %s", want, runner.ran[1])
 		}
 	}
 	var saved TestReport

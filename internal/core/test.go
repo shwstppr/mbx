@@ -147,6 +147,10 @@ func (c *Core) Test(ctx context.Context, name string, options TestOptions) (repo
 		}
 	}
 
+	if output, err := c.testOutput(ctx, place, adminKeys, map[string]string{"NOSE": place.nose}); err != nil {
+		return report, errkind.AtStep(fmt.Errorf("%w: %s", err, strings.TrimSpace(output)), "make API keys for the tests")
+	}
+
 	report = TestReport{Env: name, Tests: []TestCase{}, Dir: c.store.Path(name, filepath.Join("tests", time.Now().UTC().Format("20060102150405")))}
 	if err := os.MkdirAll(report.Dir, 0o775); err != nil {
 		return report, err
@@ -179,6 +183,21 @@ func (c *Core) Test(ctx context.Context, name string, options TestOptions) (repo
 	}
 	return report, nil
 }
+
+// adminKeys makes the API keys of the admin. Marvin does that too, but then keeps using
+// the port without a login for all of that run, where many tests fail.
+const adminKeys = `"$(dirname "$NOSE")/python3" - <<'EOF'
+import json, urllib.parse, urllib.request
+def call(command, **args):
+    args.update(command=command, response="json")
+    with urllib.request.urlopen("http://localhost:8096/client/api?" + urllib.parse.urlencode(args), timeout=60) as answer:
+        return next(iter(json.load(answer).values()))
+admin = call("listUsers", username="admin", account="admin")["user"][0]["id"]
+if not call("getUserKeys", id=admin).get("userkeys", {}).get("apikey"):
+    call("registerUserKeys", id=admin)
+    print("made the keys")
+EOF
+`
 
 func (c *Core) findTestPlace(ctx context.Context, env state.Env) (testPlace, error) {
 	servers := env.With(state.Management)
