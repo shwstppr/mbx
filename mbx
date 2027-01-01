@@ -315,7 +315,7 @@ package() {
       issh root@"$builder_ip" "umask 077 && cat > /root/.netrc"
   fi
 
-  iscp $ROOT/files/build.sh $ROOT/files/build-version.sh root@$builder_ip://jenkins/
+  iscp $ROOT/files/build.sh $ROOT/files/build-version.sh $ROOT/files/apt-index.sh root@$builder_ip://jenkins/
 
   issh root@"$builder_ip" \
     GIT_REPO="$repo" GIT_TAG="$tag" PR_ID="$pr_id" ACS_BRANCH="$tag" DISTRO="$distro" FLAGS="'$maven_flags'" \

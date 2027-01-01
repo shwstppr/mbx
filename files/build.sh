@@ -18,8 +18,9 @@
 
 set -e
 
-# Read now, as the git clean below removes it
+# Read now, as the git clean below removes them
 source "$(dirname "$0")/build-version.sh"
+source "$(dirname "$0")/apt-index.sh"
 BUILD_TIME="${BUILD_TIME:-$(date -u +%Y%m%d%H%M%S)}"
 
 if [[ $DISTRO == "debian" ]]; then
@@ -175,6 +176,7 @@ if [[ $DISTRO == "debian" ]]; then
   do
     cp $pkg /output
   done
+  make_apt_index /output
 else
   # Centos stuff
   cd $ROOT/packaging

@@ -329,6 +329,14 @@ the commit, so a newer build of the same branch installs as an upgrade:
     cloudstack-management-4.22.1.1-20270101093000.pr123.gabc12345.noarch.rpm
     cloudstack-management_4.22.1.1+20270101093000.4.22.gabc12345_all.deb
 
+The output directory is a package repository, for yum or apt. To install from it
+on Ubuntu or Debian when it is served over HTTP:
+
+    echo "deb [trusted=yes] http://<server>/builds/4.22/debian/ ./" > /etc/apt/sources.list.d/cloudstack.list
+    apt-get update
+
+`trusted=yes` is needed as the repository is not signed.
+
 Note: CloudStack upgrades its database only when the CloudStack version changes.
 Schema changes in a rebuild of the same version are not applied by an upgrade.
 
