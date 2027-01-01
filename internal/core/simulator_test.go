@@ -19,7 +19,9 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -156,5 +158,62 @@ func TestSimulator(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(build, "simulator", "PR_INFO")); err == nil {
 		t.Error("changed the build")
+	}
+}
+
+// ghRunner answers like gh, by the start of the path in its API.
+type ghRunner map[string]string
+
+func (r ghRunner) Output(_ context.Context, name string, args ...string) (string, error) {
+	path := strings.TrimPrefix(args[1], "repos/a/b/")
+	if args[1] == "-H" {
+		var start, end int
+		if _, err := fmt.Sscanf(args[2], "Range: bytes=%d-%d", &start, &end); err != nil {
+			return "", err
+		}
+		return r["zip"][start : end+1], nil
+	}
+	for prefix, out := range r {
+		if name == "gh" && strings.HasPrefix(path, prefix) {
+			return out + "\n", nil
+		}
+	}
+	return "", errors.New("failed: " + path)
+}
+
+func (r ghRunner) Run(ctx context.Context, command infra.Command) error {
+	out, err := r.Output(ctx, command.Name, command.Args...)
+	command.Output.Write([]byte(out))
+	return err
+}
+
+func TestDownloadCIBuild(t *testing.T) {
+	core := newCore(t, nil, nil)
+	runner := ghRunner{"pulls/12": "abc", "commits/main": "def", "actions/workflows/ci.yml/runs?per_page=20&head_sha=abc": "77",
+		"actions/workflows/ci.yml/runs?per_page=20&head_sha=def": ""}
+	runner["zip"] = strings.Repeat("0123456789abcdef", 40<<20/16) + "end" // three parts
+	runner["actions/runs/77/artifacts"] = fmt.Sprintf("9 %d sha256:%x", len(runner["zip"]), sha256.Sum256([]byte(runner["zip"])))
+	core.runner = runner
+	path := filepath.Join(t.TempDir(), "ci.zip")
+	if err := core.downloadCIBuild(context.Background(), PackageOptions{Repo: "a/b", PR: "12"}, path); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != runner["zip"] {
+		t.Errorf("got %d other bytes", len(data))
+	}
+	runner["actions/runs/77/artifacts"] = fmt.Sprintf("9 %d sha256:%x", len(runner["zip"]), sha256.Sum256(nil))
+	if err := core.downloadCIBuild(context.Background(), PackageOptions{Repo: "a/b", PR: "12"}, path); err == nil {
+		t.Error("expected an error for a wrong checksum")
+	}
+	for _, options := range []PackageOptions{{Repo: "a/b", Ref: "main"}, {Repo: "a/b", PR: "12"}} {
+		if options.PR != "" {
+			runner["actions/runs/77/artifacts"] = "" // expired
+		}
+		if err := core.downloadCIBuild(context.Background(), options, path); !errors.Is(err, errkind.ErrNotFound) {
+			t.Errorf("%+v: got %v", options, err)
+		}
+	}
+	if _, err := core.Package(context.Background(), PackageOptions{Repo: "a/b", Ref: "main", Distro: "el8", CI: true}); !errors.Is(err, errkind.ErrUsage) {
+		t.Errorf("packages from the CI: got %v", err)
 	}
 }

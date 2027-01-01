@@ -480,6 +480,9 @@ and business logic, but not for what needs real hosts, storage or networks:
     mbx deploy sim --type simulator --build 4.22
     mbx launch <name of the env>
 
+`mbx package --pr 1234 --distro simulator --ci` is faster, as it takes what the CI of
+CloudStack compiled for that PR. That exists only for recent commits of some branches.
+
 The templates and the repository can also be given by position, which is how to
 deploy VMware and XenServer/XCP-ng environments:
 

@@ -18,13 +18,19 @@
 package core
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/shapeblue/mbx/internal/errkind"
@@ -266,4 +272,99 @@ func simulatorPackages(dir string) ([]string, error) {
 		jars[i] = filepath.Base(jars[i])
 	}
 	return jars, nil
+}
+
+// downloadCIBuild gets what the CI of CloudStack compiled for the newest commit of a PR
+// or branch. GitHub gives that only to users, so it needs gh to be logged in.
+func (c *Core) downloadCIBuild(ctx context.Context, options PackageOptions, path string) error {
+	api := func(path, query string) (string, error) {
+		out, err := c.runner.Output(ctx, "gh", "api", "repos/"+options.Repo+"/"+path, "--jq", query)
+		return strings.TrimSpace(out), err
+	}
+	var commit string
+	var err error
+	if options.PR != "" {
+		commit, err = api("pulls/"+options.PR, ".head.sha")
+	} else {
+		commit, err = api("commits/"+options.Ref, ".sha")
+	}
+	if err != nil {
+		return errkind.WithFix(err, "log in with 'gh auth login', or build without --ci")
+	}
+	run, err := api("actions/workflows/ci.yml/runs?per_page=20&head_sha="+commit,
+		"[.workflow_runs[] | .id] | first // empty")
+	if err != nil {
+		return err
+	}
+	noBuild := errkind.WithFix(fmt.Errorf("%w: the CI has no build of commit %s, as it is not ready, too old or of a branch without one", errkind.ErrNotFound, commit), "build without --ci")
+	if run == "" {
+		return noBuild
+	}
+	// The first one is smaller, and newer
+	artifact, err := api("actions/runs/"+run+"/artifacts?per_page=100",
+		`[.artifacts[] | select(.expired | not) | select(.name == "build-runtime" or .name == "build-artifacts")] | sort_by(.name) | last | if . then "\(.id) \(.size_in_bytes) \(.digest)" else empty end`)
+	if err != nil {
+		return err
+	}
+	fields := strings.Fields(artifact)
+	if len(fields) != 3 {
+		return noBuild
+	}
+	size, err := strconv.ParseInt(fields[1], 10, 64)
+	if err != nil {
+		return err
+	}
+	c.logf("Downloading the build of commit %s from the CI (%d MB)", commit, size/1000/1000)
+	return c.downloadArtifact(ctx, "repos/"+options.Repo+"/actions/artifacts/"+fields[0]+"/zip", size, strings.TrimPrefix(fields[2], "sha256:"), path)
+}
+
+// downloadArtifact downloads parts of a file at the same time, as GitHub limits the speed
+// of each connection to very little.
+func (c *Core) downloadArtifact(ctx context.Context, api string, size int64, checksum, path string) error {
+	const connections, partSize, attempts = 16, 16 << 20, 5
+	file, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	parts := int((size + partSize - 1) / partSize)
+	next, done := new(atomic.Int64), new(atomic.Int64)
+	err = inParallel(ctx, min(connections, parts), func(ctx context.Context, _ int) error {
+		for part := next.Add(1) - 1; part < int64(parts); part = next.Add(1) - 1 {
+			start := part * partSize
+			end := min(start+partSize, size)
+			var err error
+			for range attempts {
+				data := new(bytes.Buffer)
+				err = c.runner.Run(ctx, infra.Command{Name: "gh", Args: []string{"api", "-H", fmt.Sprintf("Range: bytes=%d-%d", start, end-1), api}, Output: data})
+				if err == nil && int64(data.Len()) != end-start {
+					err = fmt.Errorf("got %d bytes instead of %d", data.Len(), end-start)
+				}
+				if err == nil {
+					_, err = file.WriteAt(data.Bytes(), start)
+				}
+				if err == nil || ctx.Err() != nil {
+					break
+				}
+			}
+			if err != nil {
+				return err
+			}
+			if n := done.Add(1); n*10/int64(parts) > (n-1)*10/int64(parts) {
+				c.logf("Downloaded %d%%", n*10/int64(parts)*10)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	sum := sha256.New()
+	if _, err := io.Copy(sum, io.NewSectionReader(file, 0, size)); err != nil {
+		return err
+	}
+	if got := hex.EncodeToString(sum.Sum(nil)); got != checksum {
+		return fmt.Errorf("the build has the wrong checksum: %s, expected %s", got, checksum)
+	}
+	return file.Close()
 }

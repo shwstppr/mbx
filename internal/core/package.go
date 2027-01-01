@@ -64,6 +64,8 @@ type PackageOptions struct {
 	Ref    string // branch, tag or SHA
 	PR     string // PR number, instead of Ref
 	Distro string
+	// CI takes what the CI of CloudStack compiled, for simulator builds.
+	CI bool
 	// OutputDir gets a subdirectory for each branch or PR, and distribution.
 	OutputDir   string
 	MavenFlags  string
@@ -153,6 +155,8 @@ func (o PackageOptions) check() error {
 		return fmt.Errorf("%w: invalid branch, tag or SHA %q", errkind.ErrUsage, o.Ref)
 	case builderImages[o.Distro] == "":
 		return fmt.Errorf("%w: unknown distro %q", errkind.ErrUsage, o.Distro)
+	case o.CI && o.Distro != simulatorDistro:
+		return fmt.Errorf("%w: the CI makes no packages, only what the simulator needs", errkind.ErrUsage)
 	}
 	return nil
 }
@@ -214,6 +218,11 @@ func (c *Core) Package(ctx context.Context, options PackageOptions) (_ *Build, e
 	}
 	if err := os.MkdirAll(b.staging, 0o775); err != nil {
 		return nil, err
+	}
+	if options.CI {
+		if err := c.downloadCIBuild(ctx, options, filepath.Join(b.staging, "ci.zip")); err != nil {
+			return nil, errkind.AtStep(err, "download the build of the CI")
+		}
 	}
 	if err := b.run(ctx, options, cacheArgs); err != nil {
 		return nil, err

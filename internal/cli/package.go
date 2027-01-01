@@ -43,6 +43,8 @@ Options:
   --pr <number>            PR number
   --distro <distro>        el7, el8, el9, el10 or debian (default: el8), or simulator to get
                            what environments of that type run
+  --ci                     with --distro simulator, take what the CI of CloudStack compiled
+                           instead of compiling it here. It needs gh to be logged in
   --output-dir <dir>       packages go to <dir>/<tag>/<distro> or <dir>/pr/<number>/<distro>
                            (default: the builds directory in nfs_dir)
   --flags <flags>          Maven flags, separated by commas, such as -DskipTests,-T4
@@ -76,6 +78,7 @@ func packageOptions(args []string, nfsDir string) (core.PackageOptions, error) {
 	flags.StringVar(&o.Ref, "tag", "main", "")
 	flags.StringVar(&o.PR, "pr", "", "")
 	flags.StringVar(&o.Distro, "distro", "el8", "")
+	flags.BoolVar(&o.CI, "ci", false, "")
 	flags.StringVar(&o.OutputDir, "output-dir", filepath.Join(nfsDir, "builds"), "")
 	flags.StringVar(&o.MavenFlags, "flags", "", "")
 	flags.StringVar(&o.GitHubToken, "github-token", os.Getenv("GITHUB_TOKEN"), "")

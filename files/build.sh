@@ -140,7 +140,13 @@ export MAVEN_OPTS="-Xmx4096m"
 
 if [[ $DISTRO == "simulator" ]]; then
   # The same build as in the CI of CloudStack, and what its PR preview needs of that
-  mvn -B -P developer,systemvm -Dsimulator clean install -DskipTests=true -T"$(nproc)" $FLAGS
+  if [[ -f /output/ci.zip ]]; then
+    # What that CI built, which mbx downloaded
+    unzip -p /output/ci.zip '*.tar.gz' -x 'm2-*' | tar -xz --no-same-owner
+    rm /output/ci.zip
+  else
+    mvn -B -P developer,systemvm -Dsimulator clean install -DskipTests=true -T"$(nproc)" $FLAGS
+  fi
   (cd ui && npm install && npm run build)
   rm -f client/target/original-cloud-client-ui-*.jar
   cp -r --parents client/target/cloud-client-ui-*.jar client/target/{lib,conf,utilities} developer/target/db \
