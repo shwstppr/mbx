@@ -294,6 +294,16 @@ Settings can be changed in `~/.config/mbx/config.toml`, or the file named in
 `mbx-legacy` does not read this file. Until all commands are rewritten, change
 `boxes_dir` only if `mbx-legacy` uses the same directory.
 
+### IP addresses for your own servers
+
+Servers that tests share, such as Veeam, a LINSTOR controller or MinIO, can run as VMs
+on `monkeynet`. Reserve an address for them in 172.20.0.2-49, which `mbx` never uses:
+
+    mbx ip reserve minio                          # prints the address to set in the VM
+    mbx ip reserve veeam --mac 52:54:00:12:34:56  # the VM gets it with DHCP
+    mbx ip list
+    mbx ip release minio
+
 ### Scripts and agents
 
 Add `--json` to any command, except `ssh` and `job logs`, to get one JSON document on

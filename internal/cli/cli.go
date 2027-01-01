@@ -77,6 +77,7 @@ Commands:
   start      start all VMs of an environment
   stop       stop all VMs of an environment
   destroy    destroy an environment
+  ip         reserve IP addresses for your own servers, see 'mbx ip help'
   job        list, follow and cancel background jobs, see 'mbx job help'
   help       show this help
 
@@ -127,7 +128,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 func (a *app) run(ctx context.Context, args []string, background bool) error {
 	command := args[0]
 	legacy := slices.Contains(legacyCommands, command)
-	if !legacy && command != "list" && command != "job" {
+	if !legacy && command != "list" && command != "ip" && command != "job" {
 		return fmt.Errorf("%w: unknown command %q, run 'mbx help' to see the commands", errkind.ErrUsage, command)
 	}
 	if background && slices.Contains(foregroundCommands, command) {
@@ -145,6 +146,8 @@ func (a *app) run(ctx context.Context, args []string, background bool) error {
 		return a.startJob(args)
 	case command == "list":
 		return a.list(ctx, args[1:])
+	case command == "ip":
+		return a.ip(ctx, args[1:])
 	case command == "job":
 		return a.job(ctx, args[1:])
 	case a.json:
