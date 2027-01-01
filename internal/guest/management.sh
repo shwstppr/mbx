@@ -15,14 +15,25 @@
 # specific language governing permissions and limitations
 # under the License.
 
+# Makes the database, on the first management server
 set -ex
 
-systemctl enable --now mysqld
-yum install -y python3-pip tar tzdata-java \
-  cloudstack-management cloudstack-usage cloudstack-common cloudstack-integration-tests cloudstack-marvin
-# For Marvin, which runs on this VM
-pip3 install --upgrade pip && pip3 install --ignore-installed netaddr mysql-connector-python==8.0.31 || true
-
+if systemctl cat mysql >/dev/null 2>&1; then
+  # Ubuntu, where it would listen only on localhost
+  sed -i 's/^bind-address.*/bind-address = 0.0.0.0/' /etc/mysql/mysql.conf.d/mysqld.cnf
+  systemctl enable mysql
+  systemctl restart mysql
+else
+  systemctl enable --now mysqld
+fi
 cloudstack-setup-databases cloud:cloud@localhost --deploy-as=root: -i "$VM_IP"
-mysql -u root --execute="INSERT INTO cloud.configuration (category, instance, component, name, value) VALUES ('Advanced', 'DEFAULT', 'management-server', 'integration.api.port', '8096');"
+setting() {
+  mysql -u root --execute="INSERT INTO cloud.configuration (category, instance, component, name, value) VALUES ('Advanced', 'DEFAULT', 'management-server', '$1', '$2');"
+}
+setting integration.api.port 8096
+if [[ "$SERVERS" == *,* ]]; then
+  # Hosts get this list of servers, and each starts with another one
+  setting host "$SERVERS"
+  setting indirect.agent.lb.algorithm roundrobin
+fi
 cloudstack-setup-management

@@ -72,7 +72,7 @@ func TestLaunch(t *testing.T) {
 	}
 
 	// Marvin is optional
-	zones.err, runner.fail = nil, "uninstall -y Marvin"
+	zones.err, runner.fail = nil, "marvin.marvinPlugin"
 	server, err := core.Launch(context.Background(), env.Name)
 	if err != nil || server.URL != "http://10.5.0.60:8080/client" {
 		t.Errorf("got %+v, %v", server, err)

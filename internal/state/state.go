@@ -59,7 +59,9 @@ type Env struct {
 	Status string `json:"status,omitempty"`
 	// Repo is where its packages came from.
 	Repo string `json:"repo,omitempty"`
-	VMs  []VM   `json:"vms"`
+	// HostRepo is set when hosts got them from another place.
+	HostRepo string `json:"host_repo,omitempty"`
+	VMs      []VM   `json:"vms"`
 }
 
 // Status of an environment.
@@ -86,6 +88,11 @@ const (
 type VM struct {
 	Name  string `json:"name"`
 	Roles []Role `json:"roles"`
+	// OS is the name that package guest has for it. Older environments have EL8, and
+	// no name.
+	OS string `json:"os,omitempty"`
+	// Container is for one that is a container, not a VM.
+	Container bool `json:"container,omitempty"`
 }
 
 // Has returns whether the VM has a role.
@@ -136,7 +143,7 @@ func (s Store) Get(name string) (Env, error) {
 		return Env{}, err
 	}
 	if !slices.Contains(names, name) {
-		return Env{}, fmt.Errorf("%w: environment %q, run 'mbx list' to see them", errkind.ErrNotFound, name)
+		return Env{}, errkind.WithFix(fmt.Errorf("%w: environment %q", errkind.ErrNotFound, name), "see the environments with 'mbx list'")
 	}
 	return s.Load(name)
 }

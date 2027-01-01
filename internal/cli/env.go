@@ -19,6 +19,8 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -38,7 +40,30 @@ func (a *app) stop(ctx context.Context, args []string) error {
 }
 
 func (a *app) destroy(ctx context.Context, args []string) error {
-	return a.onEnv(ctx, "destroy", args, a.core.Destroy)
+	flags := flag.NewFlagSet("destroy", flag.ContinueOnError)
+	dryRun := flags.Bool("dry-run", false, "")
+	rest, err := parseRest(flags, args)
+	if err != nil && !errors.Is(err, flag.ErrHelp) {
+		return err
+	}
+	if !*dryRun || len(rest) != 1 {
+		return a.onEnv(ctx, "destroy", rest, a.core.Destroy)
+	}
+	plan, err := a.core.PlanDestroy(ctx, rest[0])
+	if err != nil {
+		return err
+	}
+	if a.json {
+		return a.printJSON(plan)
+	}
+	fmt.Fprintf(a.stdout, "Would destroy %s:\n", plan.Env)
+	for _, vm := range plan.VMs {
+		fmt.Fprintf(a.stdout, "  VM %s (%s)\n", vm.Name, vm.State)
+	}
+	if plan.Storage != "" {
+		fmt.Fprintf(a.stdout, "  storage %s\n", plan.Storage)
+	}
+	return nil
 }
 
 func (a *app) onEnv(ctx context.Context, command string, args []string, do func(context.Context, string) error) error {

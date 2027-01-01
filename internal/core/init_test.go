@@ -101,7 +101,7 @@ func TestInitTemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 	const md5OfDisk = "75688b0220ad16c4e02152b6c2b56424"
-	if err := core.initTemplate(context.Background(), DefaultTemplate, md5OfDisk); err != nil {
+	if err := core.initTemplate(context.Background(), DefaultTemplate, md5OfDisk, ""); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(runner.changes, []string{"define"}) || !strings.Contains(runner.xml, "<source file='"+disk+"'/>") {
@@ -121,13 +121,13 @@ func TestInitAgain(t *testing.T) {
 		"virsh -c test:/// list":     "mbxt-kvm-el8\n",
 		"virsh -c test:/// domblklist mbxt-kvm-el8": " Target   Source\n-----------\n hda      " + disk + "\n\n",
 	})
-	if err := core.Init(context.Background(), []string{DefaultTemplate}); err != nil {
+	if err := core.Init(context.Background(), []string{DefaultTemplate}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if len(runner.changes) != 0 {
 		t.Errorf("changed something: %q", runner.changes)
 	}
-	if err := core.Init(context.Background(), []string{"mbxt-nope"}); !errors.Is(err, errkind.ErrNotFound) {
+	if err := core.Init(context.Background(), []string{"mbxt-nope"}, ""); !errors.Is(err, errkind.ErrNotFound) {
 		t.Errorf("got %v", err)
 	}
 }

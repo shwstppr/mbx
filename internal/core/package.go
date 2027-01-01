@@ -21,6 +21,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -31,16 +32,30 @@ import (
 	"time"
 
 	"github.com/shapeblue/mbx/internal/errkind"
+	"github.com/shapeblue/mbx/internal/guest"
 	"github.com/shapeblue/mbx/internal/infra"
+	"github.com/shapeblue/mbx/internal/state"
 )
 
-// builderImages has the image that builds the packages for each distribution.
+// builderImages has the image that builds the packages for each distribution. Images
+// without a registry are made here, from files/builders.
 var builderImages = map[string]string{
-	"el7":    "ghcr.io/shapeblue/centos7-cloudstack-builder",
-	"el8":    "ghcr.io/shapeblue/centos8-cloudstack-builder",
-	"el9":    "ghcr.io/shapeblue/centos8-cloudstack-builder", // same packaging as el8
-	"el10":   "ghcr.io/shapeblue/centos8-cloudstack-builder", // same packaging as el8
-	"debian": "ghcr.io/shapeblue/ubuntu-cloudstack-builder",
+	"el7":           "ghcr.io/shapeblue/centos7-cloudstack-builder",
+	"el8":           "ghcr.io/shapeblue/centos8-cloudstack-builder",
+	"el9":           "ghcr.io/shapeblue/centos8-cloudstack-builder", // same packaging as el8
+	"el10":          "ghcr.io/shapeblue/centos8-cloudstack-builder", // same packaging as el8
+	"debian":        localImage + "debian",
+	simulatorDistro: localImage + "debian", // no packages, but what the simulator runs
+}
+
+const localImage = "mbx-builder-"
+
+// prepareBuilder gets the newest image of a distribution.
+func (c *Core) prepareBuilder(ctx context.Context, image string) error {
+	if name, local := strings.CutPrefix(image, localImage); local {
+		return c.docker(ctx, "build", "--network=host", "-t", image, filepath.Join(c.root, "files", "builders", name))
+	}
+	return c.docker(ctx, "pull", image)
 }
 
 // PackageOptions says what to build, and how.
@@ -59,10 +74,67 @@ type PackageOptions struct {
 	RefreshCache bool
 }
 
-// Build is the result of Package.
+// Build is the result of Package. It is also saved with the packages, without Dir.
 type Build struct {
-	Dir      string   `json:"dir"`
-	Packages []string `json:"packages"`
+	Dir string `json:"dir,omitempty"`
+	// Repo, Ref and PR say what was asked for, and Commit what that was.
+	Repo     string    `json:"repo"`
+	Ref      string    `json:"ref,omitempty"`
+	PR       string    `json:"pr,omitempty"`
+	Commit   string    `json:"commit"`
+	Distro   string    `json:"distro"`
+	Version  string    `json:"version"`
+	Release  string    `json:"release"`
+	Flags    string    `json:"flags,omitempty"`
+	Built    time.Time `json:"built"`
+	Packages []string  `json:"packages"`
+}
+
+// buildFile describes a build, in the directory with its packages.
+const buildFile = "build.json"
+
+// buildDir is where the builds of a branch, tag, SHA or PR go, for all distributions.
+func buildDir(builds, ref, pr string) string {
+	if pr != "" {
+		return filepath.Join(builds, "pr", pr)
+	}
+	return filepath.Join(builds, ref)
+}
+
+// FindBuild returns the directory of an earlier build in the default place, to use as
+// a repo. The name is the branch, tag or SHA, or the number of a PR.
+func (c *Core) FindBuild(name string) (string, error) {
+	pr := ""
+	if validPR.MatchString(name) {
+		pr = name
+	} else if !validRef.MatchString(name) || strings.Contains(name, "..") {
+		return "", fmt.Errorf("%w: invalid build %q", errkind.ErrUsage, name)
+	}
+	dir := buildDir(c.BuildsDir(), name, pr)
+	found := false
+	for _, system := range []guest.System{guest.EL, guest.Ubuntu} {
+		if _, err := findPackages(dir, system); err != nil {
+			continue
+		}
+		found = true
+		var build Build
+		data, err := os.ReadFile(filepath.Join(dir, system.Name, buildFile))
+		if err == nil && json.Unmarshal(data, &build) == nil {
+			c.logf("The %s build is %s at %s, made %s", system.Name, build.Repo, build.Commit, build.Built.Local().Format(time.DateTime))
+		}
+	}
+	if jars, _ := filepath.Glob(filepath.Join(dir, simulatorDistro, simulatorJar)); len(jars) > 0 {
+		found = true
+	}
+	if !found {
+		return "", fmt.Errorf("%w: no build of %s in %s, make one with 'mbx package --tag %s'", errkind.ErrNotFound, name, dir, name)
+	}
+	return dir, nil
+}
+
+// BuildsDir is where packages go by default.
+func (c *Core) BuildsDir() string {
+	return filepath.Join(c.nfsDir, "builds")
 }
 
 var (
@@ -91,23 +163,27 @@ func (c *Core) Package(ctx context.Context, options PackageOptions) (_ *Build, e
 	if err := options.check(); err != nil {
 		return nil, err
 	}
-	source, sourceDir := options.Ref, options.Ref
+	source := options.Ref
 	if options.PR != "" {
-		source, sourceDir = "PR "+options.PR, filepath.Join("pr", options.PR)
+		source = "PR " + options.PR
 	}
-	output, err := filepath.Abs(filepath.Join(options.OutputDir, sourceDir, options.Distro))
+	output, err := filepath.Abs(filepath.Join(buildDir(options.OutputDir, options.Ref, options.PR), options.Distro))
 	if err != nil {
 		return nil, err
 	}
 	image := builderImages[options.Distro]
 	c.logf("Building %s of %s for %s, packages go to %s", source, options.Repo, options.Distro, output)
-	if err := c.docker(ctx, "pull", image); err != nil {
+	if err := c.prepareBuilder(ctx, image); err != nil {
 		return nil, err
 	}
 
 	cacheArgs := []string{}
 	if options.CacheDir != "" {
-		cache, err := filepath.Abs(filepath.Join(options.CacheDir, options.Distro))
+		name := options.Distro
+		if name == simulatorDistro {
+			name = "debian" // has the same image, and nearly the same dependencies
+		}
+		cache, err := filepath.Abs(filepath.Join(options.CacheDir, name))
 		if err != nil {
 			return nil, err
 		}
@@ -142,7 +218,7 @@ func (c *Core) Package(ctx context.Context, options PackageOptions) (_ *Build, e
 	if err := b.run(ctx, options, cacheArgs); err != nil {
 		return nil, err
 	}
-	return b.publish(ctx, output)
+	return b.publish(ctx, options, output)
 }
 
 // build is one run of Package.
@@ -206,8 +282,25 @@ func (b *build) run(ctx context.Context, options PackageOptions, cacheArgs []str
 }
 
 // publish replaces the previous packages with the new ones.
-func (b *build) publish(ctx context.Context, output string) (*Build, error) {
-	result := &Build{Dir: output, Packages: []string{}}
+func (b *build) publish(ctx context.Context, options PackageOptions, output string) (*Build, error) {
+	result := &Build{Repo: options.Repo, Ref: options.Ref, PR: options.PR, Distro: options.Distro,
+		Flags: options.MavenFlags, Built: time.Now().UTC().Truncate(time.Second), Packages: []string{}}
+	if options.PR != "" {
+		result.Ref = ""
+	}
+	infoFile := filepath.Join(b.staging, "build-info")
+	info, err := os.ReadFile(infoFile)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Remove(infoFile); err != nil {
+		return nil, err
+	}
+	fields := strings.Fields(string(info))
+	if len(fields) != 3 {
+		return nil, fmt.Errorf("the build gave wrong information about itself: %q", info)
+	}
+	result.Commit, result.Version, result.Release = fields[0], fields[1], fields[2]
 	for _, pattern := range []string{"*.rpm", "*.deb"} {
 		files, err := filepath.Glob(filepath.Join(b.staging, pattern))
 		if err != nil {
@@ -215,6 +308,11 @@ func (b *build) publish(ctx context.Context, output string) (*Build, error) {
 		}
 		for _, file := range files {
 			result.Packages = append(result.Packages, filepath.Base(file))
+		}
+	}
+	if options.Distro == simulatorDistro {
+		if result.Packages, err = simulatorPackages(b.staging); err != nil {
+			return nil, err
 		}
 	}
 	if len(result.Packages) == 0 {
@@ -227,6 +325,10 @@ func (b *build) publish(ctx context.Context, output string) (*Build, error) {
 	if err := b.core.docker(ctx, "exec", b.container, "chown", "-R", me.Uid+":"+me.Gid, "/output"); err != nil {
 		return nil, err
 	}
+	if err := state.WriteJSON(filepath.Join(b.staging, buildFile), result); err != nil {
+		return nil, err
+	}
+	result.Dir = output
 
 	previous := output + ".previous-" + b.id
 	hadPrevious := true

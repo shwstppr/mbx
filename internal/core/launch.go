@@ -49,11 +49,14 @@ func (c *Core) Launch(ctx context.Context, name string) (VM, error) {
 		return VM{}, err
 	}
 	servers := env.With(state.Management)
-	if env.Hypervisor != "kvm" || len(servers) == 0 {
-		return VM{}, fmt.Errorf("%w: only KVM environments with a management server can be launched", errkind.ErrUsage)
+	if (env.Hypervisor != "kvm" && env.Hypervisor != "simulator") || len(servers) == 0 {
+		return VM{}, fmt.Errorf("%w: only KVM and simulator environments with a management server can be launched", errkind.ErrUsage)
 	}
 	if env.Status == state.Deploying || env.Status == state.Failed {
 		return VM{}, fmt.Errorf("%w: environment %s is %s", errkind.ErrConflict, name, env.Status)
+	}
+	if env.Hypervisor == "simulator" {
+		return c.launchSimulator(ctx, env)
 	}
 	// Not checked sooner, as people can change this file before they launch
 	configFile := c.store.Path(name, "marvin.cfg")
@@ -67,12 +70,21 @@ func (c *Core) Launch(ctx context.Context, name string) (VM, error) {
 	}
 	server := c.vmStatus(ctx, servers[0], defined)
 	if server.IP == "" {
-		return server, fmt.Errorf("%w: %s is not running, run 'mbx start %s'", errkind.ErrConflict, server.Name, name)
+		return server, errkind.WithFix(fmt.Errorf("%w: %s is not running", errkind.ErrConflict, server.Name), "run 'mbx start "+name+"'")
+	}
+
+	others := []VM{}
+	for _, vm := range servers[1:] {
+		other := c.vmStatus(ctx, vm, defined)
+		if other.IP == "" {
+			return server, errkind.WithFix(fmt.Errorf("%w: %s is not running", errkind.ErrConflict, other.Name), "run 'mbx start "+name+"'")
+		}
+		others = append(others, other)
 	}
 
 	zones := c.newZoneMaker("http://" + server.IP + ":8096/client/api")
 	if err := zones.WaitForAPI(ctx, 10*time.Minute); err != nil {
-		return server, err
+		return server, errkind.AtStep(err, "wait for the management server")
 	}
 	output := &prefixWriter{prefix: server.Name + ": ", w: c.progress}
 	// The system VMs have little to do here
@@ -85,14 +97,23 @@ mkdir -p /marvin
 		return server, err
 	}
 	if err := c.seedSystemVMTemplate(ctx, output, server.IP); err != nil {
+		return server, errkind.AtStep(err, "copy the system VM template")
+	}
+	err = inParallel(ctx, len(others), func(ctx context.Context, i int) error {
+		if err := c.waitForManagement(ctx, others[i].IP); err != nil {
+			return err
+		}
+		return c.seedSystemVMTemplate(ctx, c.hostOutput(others[i].IP), others[i].IP)
+	})
+	if err != nil {
 		return server, err
 	}
 	err = inParallel(ctx, 2, func(ctx context.Context, i int) error {
 		if i == 0 {
-			return zones.Launch(ctx, config)
+			return errkind.AtStep(zones.Launch(ctx, config), "create the zone")
 		}
 		// The zone works without it, so this is no reason to fail
-		if err := c.installMarvin(ctx, output, server.IP, configFile); err != nil && ctx.Err() == nil {
+		if err := c.installMarvin(ctx, output, guest.Named(servers[0].OS), server.IP, configFile); err != nil && ctx.Err() == nil {
 			c.logf("Warning: could not install Marvin, so its tests cannot be run: %v", err)
 		}
 		return nil
@@ -104,12 +125,12 @@ mkdir -p /marvin
 	return server, c.store.Save(env)
 }
 
-func (c *Core) installMarvin(ctx context.Context, output *prefixWriter, host, configFile string) error {
+func (c *Core) installMarvin(ctx context.Context, output *prefixWriter, system guest.System, host, configFile string) error {
 	scp := infra.SCP(host, "/marvin/", configFile,
 		filepath.Join(c.root, "files", "smoketests.sh"), filepath.Join(c.root, "files", "result.py"))
 	scp.Output = output
 	if err := c.runner.Run(ctx, scp); err != nil {
 		return err
 	}
-	return c.runScript(ctx, output, host, guest.EL.Marvin, nil)
+	return c.runScript(ctx, output, host, system.Marvin, nil)
 }

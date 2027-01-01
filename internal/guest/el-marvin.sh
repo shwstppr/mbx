@@ -16,17 +16,4 @@
 # under the License.
 
 set -ex
-
-# Installs the Marvin of the CloudStack packages, to run the integration tests
-pip3 uninstall -y Marvin || true
-cd /usr/share/cloudstack-marvin
-# Only the packaged version must be installed, not an older one that was unpacked here
-if ls Marvin*.tar.gz >/dev/null 2>&1; then
-  rm -rf Marvin-*/ archive-marvin.tar.gz
-  tar zxf Marvin*.tar.gz
-  mv Marvin*.tar.gz archive-marvin.tar.gz
-fi
-sed -i -E 's/-SNAPSHOT//g; s/mysql-connector-python[[:space:]]*>=[[:space:]]*8\.4\.0/mysql-connector-python <= 8.4.0/' Marvin-*/setup.py
-pip3 install --ignore-installed Marvin-*/
-pip3 install --ignore-installed mysql-connector-python==8.0.31 || true
-ln -sfn /usr/share/cloudstack-integration-tests /marvin/tests
+dnf install -y python3.12 python3.12-pip

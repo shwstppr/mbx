@@ -27,6 +27,7 @@ import (
 
 	"github.com/shapeblue/mbx/internal/core"
 	"github.com/shapeblue/mbx/internal/errkind"
+	"github.com/shapeblue/mbx/internal/guest"
 )
 
 const defaultTemplate = "mbxt-kvm-el8"
@@ -40,20 +41,29 @@ Types:
   all-in-one  management server, database, storage and KVM host in one VM
 
 Options:
-  --type <type>               standard (default) or all-in-one
+  --type <type>               standard (default), all-in-one, or simulator, which is a
+                              container with hosts that do not exist. It needs --build of
+                              'mbx package --distro simulator'
+  --zone <name>               zone of a simulator, from setup/dev of CloudStack
+                              (default: advdualzone)
   --repo <url or dir>         packages: a repo URL or the directory of a local build
-                              (default: ` + defaultRepo + `)
+                              (default: CloudStack 4.22 of packages.shapeblue.com)
+  --host-repo <url or dir>    packages of the hosts, when those have another OS than the
+                              management server. A build with both needs only --build
+  --build <tag>               packages that 'mbx package' built of this branch, tag, SHA
+                              or PR number
   --hostcount <1 or 2>        number of hosts of a standard environment (default: 2)
+  --mgmt-count <1 to 3>       number of management servers of a standard environment, which
+                              share the database of the first one (default: 1)
   --mgmt-template <template>  (default: ` + defaultTemplate + `)
   --host-template <template>  (default: ` + defaultTemplate + `)
+  --dry-run                   only check, and show what would be made
 
 Examples:
   mbx deploy mytest --hostcount 1
   mbx deploy mybox --type all-in-one
-  mbx deploy mytest --repo /export/testing/builds/4.22
+  mbx deploy mytest --build 4.22
 `
-
-const defaultRepo = "http://packages.shapeblue.com/cloudstack/upstream/el8/4.22"
 
 const devUsage = `Usage: mbx dev [<name> [<host template>]]
 
@@ -63,7 +73,13 @@ Creates a dev environment with a single host, for a management server run from s
 func (a *app) deploy(ctx context.Context, args []string) error {
 	o := core.DeployOptions{}
 	flags := flag.NewFlagSet("deploy", flag.ContinueOnError)
-	flags.StringVar(&o.Repo, "repo", defaultRepo, "")
+	build := ""
+	flags.StringVar(&build, "build", "", "")
+	flags.StringVar(&o.Repo, "repo", "", "")
+	dryRun := flags.Bool("dry-run", false, "")
+	flags.StringVar(&o.Zone, "zone", "advdualzone", "")
+	flags.StringVar(&o.HostRepo, "host-repo", "", "")
+	flags.IntVar(&o.Servers, "mgmt-count", 1, "")
 	flags.IntVar(&o.Hosts, "hostcount", 0, "")
 	flags.StringVar((*string)(&o.Type), "type", string(core.Standard), "")
 	flags.StringVar(&o.MgmtTemplate, "mgmt-template", defaultTemplate, "")
@@ -77,6 +93,14 @@ func (a *app) deploy(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("%w, see 'mbx deploy --help'", err)
 	}
+	switch {
+	case build != "" && o.Repo != "":
+		return fmt.Errorf("%w: give a repo or --build, not both", errkind.ErrUsage)
+	case build != "":
+		if o.Repo, err = a.core.FindBuild(build); err != nil {
+			return err
+		}
+	}
 	if o.Hosts == 0 {
 		o.Hosts = 1
 		if o.Type == core.Standard {
@@ -84,13 +108,37 @@ func (a *app) deploy(ctx context.Context, args []string) error {
 		}
 	}
 	if !core.IsKVM(o.HostTemplate) && o.Type == core.Standard {
+		if o.Servers != 1 || *dryRun {
+			return fmt.Errorf("%w: only KVM environments can have more management servers or a dry run", errkind.ErrUsage)
+		}
+		if o.Repo == "" {
+			o.Repo = guest.EL.Repo
+		}
 		return a.legacy(ctx, []string{"deploy", o.Name, o.MgmtTemplate, o.HostTemplate, o.Repo, "--hostcount=" + strconv.Itoa(o.Hosts)})
+	}
+	if *dryRun {
+		return a.planDeploy(ctx, o)
 	}
 	return a.runDeploy(ctx, o)
 }
 
+func (a *app) planDeploy(ctx context.Context, o core.DeployOptions) error {
+	plan, err := a.core.PlanDeploy(ctx, o)
+	if err != nil {
+		return err
+	}
+	if a.json {
+		return a.printJSON(plan)
+	}
+	fmt.Fprintf(a.stdout, "Would make %d VM(s), which can use %d GB of memory:\n", len(plan.VMs), plan.MemoryGB)
+	for _, vm := range plan.VMs {
+		fmt.Fprintf(a.stdout, "  %s from %s with %d GB, packages: %s\n", vm.Name, vm.Template, vm.MemoryGB, vm.Repo)
+	}
+	return nil
+}
+
 func (a *app) dev(ctx context.Context, args []string) error {
-	o := core.DeployOptions{Name: "mbx-dev", Type: core.Dev, HostTemplate: defaultTemplate, Hosts: 1}
+	o := core.DeployOptions{Name: "mbx-dev", Type: core.Dev, HostTemplate: defaultTemplate, Hosts: 1, Servers: 1}
 	err := parseMixed(flag.NewFlagSet("dev", flag.ContinueOnError), args, &o.Name, &o.HostTemplate)
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Fprint(a.stdout, devUsage)
@@ -125,21 +173,34 @@ func (a *app) runDeploy(ctx context.Context, o core.DeployOptions) error {
 // parseMixed reads flags that can be before, between and after positional arguments,
 // which go to values in their order.
 func parseMixed(flags *flag.FlagSet, args []string, values ...*string) error {
+	rest, err := parseRest(flags, args)
+	if err != nil {
+		return err
+	}
+	if len(rest) > len(values) {
+		return fmt.Errorf("%w: unexpected argument %q", errkind.ErrUsage, rest[len(values)])
+	}
+	for i, value := range rest {
+		*values[i] = value
+	}
+	return nil
+}
+
+// parseRest does the same for any number of positional arguments, and returns them.
+func parseRest(flags *flag.FlagSet, args []string) ([]string, error) {
 	flags.SetOutput(io.Discard)
+	rest := []string{}
 	for {
 		if err := flags.Parse(args); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
-				return err
+				return nil, err
 			}
-			return fmt.Errorf("%w: %w", errkind.ErrUsage, err)
+			return nil, fmt.Errorf("%w: %w", errkind.ErrUsage, err)
 		}
 		if flags.NArg() == 0 {
-			return nil
+			return rest, nil
 		}
-		if len(values) == 0 {
-			return fmt.Errorf("%w: unexpected argument %q", errkind.ErrUsage, flags.Arg(0))
-		}
-		*values[0], values = flags.Arg(0), values[1:]
+		rest = append(rest, flags.Arg(0))
 		args = flags.Args()[1:]
 	}
 }

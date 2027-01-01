@@ -33,27 +33,54 @@ import (
 
 // Start starts the VMs of an environment that are not running.
 func (c *Core) Start(ctx context.Context, name string) error {
-	return c.eachVM(ctx, name, func(vm string, defined, running bool) error {
+	return c.eachVM(ctx, name, func(vm state.VM, defined, running bool) error {
 		if !defined {
-			return fmt.Errorf("%w: VM %s", errkind.ErrNotFound, vm)
+			return fmt.Errorf("%w: VM %s", errkind.ErrNotFound, vm.Name)
 		}
 		if running {
 			return nil
 		}
-		c.logf("Starting %s", vm)
-		return c.libvirt.StartVM(ctx, vm)
+		return c.startVM(ctx, vm)
 	})
 }
 
 // Stop powers off the VMs of an environment.
 func (c *Core) Stop(ctx context.Context, name string) error {
-	return c.eachVM(ctx, name, func(vm string, _, running bool) error {
+	return c.eachVM(ctx, name, func(vm state.VM, _, running bool) error {
 		if !running {
 			return nil
 		}
-		c.logf("Stopping %s", vm)
-		return c.libvirt.StopVM(ctx, vm)
+		return c.stopVM(ctx, vm)
 	})
+}
+
+// Destruction is what Destroy would remove.
+type Destruction struct {
+	Env     string `json:"env"`
+	VMs     []VM   `json:"vms"`
+	Storage string `json:"storage,omitempty"`
+}
+
+// PlanDestroy changes nothing.
+func (c *Core) PlanDestroy(ctx context.Context, name string) (Destruction, error) {
+	plan := Destruction{Env: name, VMs: []VM{}}
+	env, err := c.store.Get(name)
+	if err != nil {
+		return plan, err
+	}
+	defined, err := c.vms(ctx, env)
+	if err != nil {
+		return plan, err
+	}
+	for _, vm := range env.VMs {
+		if status := c.vmStatus(ctx, vm, defined); status.State != Missing {
+			plan.VMs = append(plan.VMs, status)
+		}
+	}
+	if storage := filepath.Join(c.nfsDir, name); exist([]string{storage}) {
+		plan.Storage = storage
+	}
+	return plan, nil
 }
 
 // Destroy removes an environment with its VMs and storage. When a step fails the
@@ -65,23 +92,23 @@ func (c *Core) Destroy(ctx context.Context, name string) error {
 		}
 		c.logf("Warning: could not empty the storage from a VM: %v", err)
 	}
-	err := c.eachVM(ctx, name, func(vm string, defined, running bool) error {
+	err := c.eachVM(ctx, name, func(vm state.VM, defined, running bool) error {
 		if !defined {
 			return nil
 		}
-		c.logf("Removing %s", vm)
-		if running {
-			if err := c.libvirt.StopVM(ctx, vm); err != nil {
-				return err
-			}
-		}
-		return c.libvirt.UndefineVM(ctx, vm)
+		return c.removeVM(ctx, vm, running)
 	})
 	if err != nil {
 		return err
 	}
-	if err := c.libvirt.RemovePool(ctx, name); err != nil {
+	env, err := c.store.Get(name)
+	if err != nil {
 		return err
+	}
+	if env.Hypervisor != "simulator" {
+		if err := c.libvirt.RemovePool(ctx, name); err != nil {
+			return err
+		}
 	}
 	c.logf("Removing the storage of %s", name)
 	storage := filepath.Join(c.nfsDir, name)
@@ -138,7 +165,7 @@ func (c *Core) emptyStorage(ctx context.Context, name string) error {
 # The VM is deleted next, so nothing needs to end cleanly
 systemctl stop --no-block cloudstack-management cloudstack-agent 2>/dev/null || true
 systemctl kill -s KILL cloudstack-management cloudstack-agent 2>/dev/null || true
-pkill -9 qemu-kvm || true
+pkill -9 "qemu-(kvm|system)" || true
 dir=$(mktemp -d)
 mount -t nfs "$STORAGE" "$dir"
 find "$dir" -mindepth 2 -delete || result=1
@@ -160,12 +187,12 @@ func canRemove(dir string) bool {
 }
 
 // eachVM calls do for all VMs, also when it fails for one of them.
-func (c *Core) eachVM(ctx context.Context, name string, do func(vm string, defined, running bool) error) error {
+func (c *Core) eachVM(ctx context.Context, name string, do func(vm state.VM, defined, running bool) error) error {
 	env, err := c.store.Get(name)
 	if err != nil {
 		return err
 	}
-	vms, err := c.libvirt.VMs(ctx)
+	vms, err := c.vms(ctx, env)
 	if err != nil {
 		return err
 	}
@@ -175,7 +202,7 @@ func (c *Core) eachVM(ctx context.Context, name string, do func(vm string, defin
 			return ctx.Err()
 		}
 		running, defined := vms[vm.Name]
-		errs = append(errs, do(vm.Name, defined, running))
+		errs = append(errs, do(vm, defined, running))
 	}
 	return errors.Join(errs...)
 }

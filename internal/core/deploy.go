@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -44,9 +45,16 @@ type DeployOptions struct {
 	Type         DeployType
 	MgmtTemplate string
 	HostTemplate string
-	// Repo is the URL of a package repository, or the directory of a local build.
-	Repo  string
-	Hosts int
+	// Repo is the URL of a package repository, or the directory of a local build. Empty
+	// is the default of the OS of each VM.
+	Repo string
+	// HostRepo is another one for hosts, which a host with another OS can need.
+	HostRepo string
+	Hosts    int
+	// Servers is the number of management servers, which share the database of the first.
+	Servers int
+	// Zone is the name of the one that a simulator environment gets.
+	Zone string
 }
 
 // DeployType is the kind of environment to make.
@@ -69,16 +77,28 @@ func IsKVM(template string) bool {
 	return strings.HasPrefix(template, templatePrefix+"kvm-") && !strings.HasSuffix(template, "-el7")
 }
 
+// systemOf returns the OS of a template.
+func systemOf(template string) guest.System {
+	if strings.HasPrefix(template, templatePrefix+"kvm-ubuntu") {
+		return guest.Ubuntu
+	}
+	return guest.EL
+}
+
 func (o DeployOptions) check() error {
 	switch {
 	case !envName.MatchString(o.Name):
 		return fmt.Errorf("%w: name %q must have only letters, digits and dashes, 32 at most", errkind.ErrUsage, o.Name)
-	case o.Type != Standard && o.Type != AllInOne && o.Type != Dev:
+	case o.Type != Standard && o.Type != AllInOne && o.Type != Dev && o.Type != Simulator:
 		return fmt.Errorf("%w: unknown environment type %q", errkind.ErrUsage, o.Type)
 	case o.Type != Standard && o.Hosts != 1:
 		return fmt.Errorf("%w: %s environments have one host", errkind.ErrUsage, o.Type)
 	case o.Hosts < 1 || o.Hosts > 2:
 		return fmt.Errorf("%w: only 1 or 2 hosts are supported", errkind.ErrUsage)
+	case o.Servers < 1 || o.Servers > 3:
+		return fmt.Errorf("%w: only 1 to 3 management servers are supported", errkind.ErrUsage)
+	case o.Type != Standard && o.Servers != 1:
+		return fmt.Errorf("%w: only standard environments can have more management servers", errkind.ErrUsage)
 	case !IsKVM(o.HostTemplate):
 		return fmt.Errorf("%w: template %q is not supported", errkind.ErrUsage, o.HostTemplate)
 	}
@@ -90,66 +110,155 @@ type machine struct {
 	state.VM
 	template string
 	memoryGB int
+	source   packageSource
 }
 
 // machines lists the VMs of the environment called env.
 func (o DeployOptions) machines(env string) []machine {
+	make := func(name, template string, memoryGB int, roles ...state.Role) machine {
+		return machine{VM: state.VM{Name: env + name, Roles: roles, OS: systemOf(template).Name}, template: template, memoryGB: memoryGB}
+	}
+	if o.Type == Simulator {
+		m := make("-sim1", simulatorImage, 4, state.Management)
+		m.OS, m.Container = "", true
+		return []machine{m}
+	}
 	if o.Type == AllInOne {
-		roles := []state.Role{state.Management, state.Storage, state.Host}
-		return []machine{{state.VM{Name: env + "-box1", Roles: roles}, o.HostTemplate, 12}}
+		return []machine{make("-box1", o.HostTemplate, 12, state.Management, state.Storage, state.Host)}
 	}
 	list := []machine{}
-	if o.Type == Standard {
-		list = append(list, machine{state.VM{Name: env + "-mgmt1", Roles: []state.Role{state.Management}}, o.MgmtTemplate, 4})
+	for i := range o.Servers {
+		if o.Type == Standard {
+			list = append(list, make(fmt.Sprintf("-mgmt%d", i+1), o.MgmtTemplate, 4, state.Management))
+		}
 	}
 	for i := range o.Hosts {
-		list = append(list, machine{state.VM{Name: fmt.Sprintf("%s-host%d", env, i+1), Roles: []state.Role{state.Host}}, o.HostTemplate, 8})
+		list = append(list, make(fmt.Sprintf("-host%d", i+1), o.HostTemplate, 8, state.Host))
 	}
 	return list
+}
+
+// Plan is what Deploy would make.
+type Plan struct {
+	VMs []PlannedVM `json:"vms"`
+	// MemoryGB is for all VMs.
+	MemoryGB int `json:"memory_gb"`
+}
+
+// PlannedVM is a VM of a Plan. The name lacks the parts that are chosen later.
+type PlannedVM struct {
+	Name     string       `json:"name"`
+	Roles    []state.Role `json:"roles"`
+	Template string       `json:"template"`
+	MemoryGB int          `json:"memory_gb"`
+	// Repo is empty for dev environments.
+	Repo string `json:"repo,omitempty"`
+}
+
+// PlanDeploy checks the same as Deploy does before it starts, and changes nothing.
+func (c *Core) PlanDeploy(ctx context.Context, options DeployOptions) (Plan, error) {
+	plan := Plan{VMs: []PlannedVM{}}
+	repos := map[string]packageSource{}
+	var err error
+	if options.Type == Simulator {
+		if err = options.check(); err == nil {
+			var build string
+			build, err = findSimulatorBuild(options.Repo, options.Zone)
+			repos["-sim1"] = packageSource{repo: build}
+		}
+	} else {
+		repos, _, _, err = c.prepareDeploy(ctx, options)
+	}
+	if err != nil {
+		return plan, err
+	}
+	for _, m := range options.machines("") {
+		plan.VMs = append(plan.VMs, PlannedVM{options.Name + m.Name, m.Roles, m.template, m.memoryGB, repos[m.Name].repo})
+		plan.MemoryGB += m.memoryGB
+	}
+	return plan, nil
+}
+
+// prepareDeploy checks everything that Deploy needs. The packages are by the name of a
+// VM without its environment.
+func (c *Core) prepareDeploy(ctx context.Context, options DeployOptions) (sources map[string]packageSource, gateway netip.Addr, defined map[string]bool, err error) {
+	if err = options.check(); err != nil {
+		return
+	}
+	sources = map[string]packageSource{}
+	for _, m := range options.machines("") {
+		if options.Type == Dev {
+			break // has no packages
+		}
+		system, repo := systemOf(m.template), options.Repo
+		if !m.Has(state.Management) && options.HostRepo != "" {
+			repo = options.HostRepo
+		}
+		if repo == "" {
+			repo = system.Repo
+		}
+		if sources[m.Name], err = findPackages(repo, system); err != nil {
+			return
+		}
+	}
+	gateway, err = c.libvirt.Gateway(ctx)
+	if err != nil {
+		return
+	}
+	defined, err = c.libvirt.VMs(ctx)
+	if err != nil {
+		return
+	}
+	for _, m := range options.machines("") {
+		if running, ok := defined[m.template]; !ok {
+			err = errkind.WithFix(fmt.Errorf("%w: template %q", errkind.ErrNotFound, m.template), "see the templates with 'mbx list', and get one with 'mbx init "+m.template+"'")
+		} else if running {
+			err = errkind.WithFix(fmt.Errorf("%w: template %s is running", errkind.ErrConflict, m.template), "stop it first")
+		}
+	}
+	return
+}
+
+func randomID() (string, error) {
+	random := make([]byte, 4)
+	_, err := rand.Read(random)
+	return hex.EncodeToString(random), err
+}
+
+// deployed saves how a deploy ended.
+func (c *Core) deployed(env *state.Env, err error) error {
+	env.Status = state.Deployed
+	if err != nil {
+		env.Status = state.Failed
+		err = errkind.WithFix(err, fmt.Sprintf("environment %s was kept to see what is wrong, remove it with 'mbx destroy %[1]s'", env.Name))
+	}
+	return errors.Join(err, c.store.Save(*env))
 }
 
 // Deploy makes an environment and installs CloudStack on it. After a failure the
 // environment is kept, to see what is wrong, and must be destroyed.
 func (c *Core) Deploy(ctx context.Context, options DeployOptions) (env state.Env, err error) {
-	if err := options.check(); err != nil {
-		return env, err
+	if options.Type == Simulator {
+		return c.deploySimulator(ctx, options)
 	}
-	system := guest.EL
-	var source packageSource
-	if options.Type != Dev {
-		if source, err = findPackages(options.Repo, system); err != nil {
-			return env, err
-		}
-	}
-	gateway, err := c.libvirt.Gateway(ctx)
+	sources, gateway, defined, err := c.prepareDeploy(ctx, options)
 	if err != nil {
 		return env, err
 	}
-	defined, err := c.libvirt.VMs(ctx)
+	id, err := randomID()
 	if err != nil {
-		return env, err
-	}
-	for _, m := range options.machines("") {
-		if running, ok := defined[m.template]; !ok {
-			return env, fmt.Errorf("%w: template %q, run 'mbx list' to see them", errkind.ErrNotFound, m.template)
-		} else if running {
-			return env, fmt.Errorf("%w: template %s is running, stop it first", errkind.ErrConflict, m.template)
-		}
-	}
-
-	random := make([]byte, 4)
-	if _, err := rand.Read(random); err != nil {
 		return env, err
 	}
 	var machines []machine
-	env = state.Env{Kind: "qa", Hypervisor: "kvm", Status: state.Deploying, Repo: options.Repo}
+	env = state.Env{Kind: "qa", Hypervisor: "kvm", Status: state.Deploying, Repo: options.Repo, HostRepo: options.HostRepo}
 	if options.Type == Dev {
-		env.Kind, env.Repo = "dev", ""
+		env.Kind, env.Repo, env.HostRepo = "dev", "", ""
 	}
 	env, err = c.store.Create(env, slotsOf(defined), func(env *state.Env) {
-		env.Name = fmt.Sprintf("%s%d-%s-%s-kvm", env.Kind, env.Slot, options.Name, hex.EncodeToString(random))
+		env.Name = fmt.Sprintf("%s%d-%s-%s-kvm", env.Kind, env.Slot, options.Name, id)
 		machines = options.machines(env.Name)
-		for _, m := range machines {
+		for i, m := range machines {
+			machines[i].source = sources[strings.TrimPrefix(m.Name, env.Name)]
 			env.VMs = append(env.VMs, m.VM)
 		}
 	})
@@ -157,14 +266,7 @@ func (c *Core) Deploy(ctx context.Context, options DeployOptions) (env state.Env
 		return env, err
 	}
 	c.logf("Building environment %s", env.Name)
-	defer func() {
-		env.Status = state.Deployed
-		if err != nil {
-			env.Status = state.Failed
-			err = fmt.Errorf("%w (environment %s was kept, remove it with 'mbx destroy')", err, env.Name)
-		}
-		err = errors.Join(err, c.store.Save(env))
-	}()
+	defer func() { err = c.deployed(&env, err) }()
 
 	c.warnAboutMemory(machines)
 	if len(env.With(state.Storage)) == 0 {
@@ -176,18 +278,30 @@ func (c *Core) Deploy(ctx context.Context, options DeployOptions) (env state.Env
 	}
 	addresses := make([]string, len(machines))
 	err = inParallel(ctx, len(machines), func(ctx context.Context, i int) error {
-		m := machines[i]
-		if err := c.createVM(ctx, env, m); err != nil {
-			return fmt.Errorf("%s: %w", m.Name, err)
+		if err := c.createVM(ctx, env, machines[i]); err != nil {
+			return errkind.AtStep(fmt.Errorf("%s: %w", machines[i].Name, err), "create VMs")
 		}
 		var err error
-		if addresses[i], err = c.waitForVM(ctx, m.Name); err != nil {
-			return err
+		addresses[i], err = c.waitForVM(ctx, machines[i].Name)
+		return errkind.AtStep(err, "boot VMs")
+	})
+	if err != nil {
+		return env, err
+	}
+	servers := []string{}
+	for i, m := range machines {
+		if m.Has(state.Management) {
+			servers = append(servers, addresses[i])
 		}
-		if err := c.setUp(ctx, m.VM, addresses[i], system, source); err != nil {
-			return fmt.Errorf("setting up %s: %w", m.Name, err)
+	}
+	// The other management servers need the database that the first one makes
+	firstReady := make(chan struct{})
+	err = inParallel(ctx, len(machines), func(ctx context.Context, i int) error {
+		setup := vmSetup{machine: machines[i], ip: addresses[i], servers: servers, firstReady: firstReady}
+		if err := c.setUp(ctx, setup); err != nil {
+			return errkind.AtStep(fmt.Errorf("setting up %s: %w", machines[i].Name, err), "install CloudStack")
 		}
-		c.logf("%s is ready", m.Name)
+		c.logf("%s is ready", machines[i].Name)
 		return nil
 	})
 	if err != nil {
@@ -225,36 +339,71 @@ func (c *Core) createVM(ctx context.Context, env state.Env, m machine) error {
 	return c.libvirt.StartVM(ctx, m.Name)
 }
 
+// vmSetup is what setUp needs to know.
+type vmSetup struct {
+	machine
+	ip string
+	// servers are the addresses of all management servers
+	servers []string
+	// firstReady is closed when the first management server works. It is not when that
+	// is the only one.
+	firstReady chan struct{}
+}
+
 // setUp installs what the roles of a VM need, in the order management server, storage, host.
-func (c *Core) setUp(ctx context.Context, vm state.VM, ip string, system guest.System, source packageSource) error {
+func (c *Core) setUp(ctx context.Context, vm vmSetup) error {
 	output := &prefixWriter{prefix: vm.Name + ": ", w: c.progress}
-	if err := c.copyPackages(ctx, output, ip, source); err != nil {
+	system := systemOf(vm.template)
+	if err := c.copyPackages(ctx, output, vm.ip, vm.source); err != nil {
 		return err
 	}
-	variables := map[string]string{"VM_NAME": vm.Name, "VM_IP": ip, "REPO": source.url, "STORAGE_DIR": storageDir, "RESERVED_MB": "512"}
+	variables := map[string]string{"VM_NAME": vm.Name, "VM_IP": vm.ip, "REPO": vm.source.url, "STORAGE_DIR": storageDir, "RESERVED_MB": "512"}
+	run := func(script string) error { return c.runScript(ctx, output, vm.ip, script, variables) }
+	if err := run(system.Prepare); err != nil {
+		return err
+	}
 	if vm.Has(state.Management) {
 		variables["RESERVED_MB"] = "5120" // what the management server and database can use
-	}
-	scripts := []string{system.Prepare}
-	if vm.Has(state.Management) {
-		scripts = append(scripts, system.Management)
-	}
-	if vm.Has(state.Storage) {
-		scripts = append(scripts, system.Storage)
-	}
-	if vm.Has(state.Host) {
-		if source.url == "" {
-			scripts = append(scripts, system.DevHost)
+		variables["SERVERS"], variables["DATABASE"] = strings.Join(vm.servers, ","), vm.servers[0]
+		if err := run(system.ManagementPackages); err != nil {
+			return err
+		}
+		if vm.ip == vm.servers[0] {
+			if err := run(guest.Management); err != nil {
+				return err
+			}
+			if len(vm.servers) > 1 {
+				if err := c.waitForManagement(ctx, vm.ip); err != nil {
+					return err
+				}
+				close(vm.firstReady)
+			}
 		} else {
-			scripts = append(scripts, system.KVMHost)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-vm.firstReady:
+			}
+			if err := run(guest.ManagementJoin); err != nil {
+				return err
+			}
+			if err := c.waitForManagement(ctx, vm.ip); err != nil {
+				return err
+			}
 		}
 	}
-	for _, script := range scripts {
-		if err := c.runScript(ctx, output, ip, script, variables); err != nil {
+	if vm.Has(state.Storage) {
+		if err := run(system.Storage); err != nil {
 			return err
 		}
 	}
-	return nil
+	if !vm.Has(state.Host) {
+		return nil
+	}
+	if vm.source.url == "" {
+		return run(system.DevHost)
+	}
+	return run(system.KVMHost)
 }
 
 func (c *Core) runScript(ctx context.Context, output io.Writer, host, script string, variables map[string]string) error {
@@ -269,7 +418,10 @@ func (c *Core) runScript(ctx context.Context, output io.Writer, host, script str
 
 // packageSource is where the VMs get their packages from.
 type packageSource struct {
-	url string
+	// repo is what was asked for, and url where a VM finds it
+	repo, url string
+	// dir is where the files go
+	dir string
 	// files are copied to the VM first, for a local build
 	files []string
 }
@@ -287,17 +439,21 @@ func findPackages(repo string, system guest.System) (packageSource, error) {
 		if strings.ContainsAny(repo, " \n") {
 			return packageSource{}, fmt.Errorf("%w: invalid repo URL %q", errkind.ErrUsage, repo)
 		}
-		return packageSource{url: repo}, nil
+		return packageSource{repo: repo, url: repo}, nil
 	}
 	for _, dir := range []string{repo, filepath.Join(repo, system.Name)} {
-		if _, err := os.Stat(filepath.Join(dir, "repodata", "repomd.xml")); err != nil {
+		if _, err := os.Stat(filepath.Join(dir, system.Index)); err != nil {
 			continue
 		}
-		files, err := filepath.Glob(filepath.Join(dir, "*.rpm"))
-		if err != nil {
-			return packageSource{}, err
+		source := packageSource{repo: dir, url: "file://" + packageDir, dir: packageDir}
+		for _, pattern := range system.Packages {
+			files, err := filepath.Glob(filepath.Join(dir, pattern))
+			if err != nil {
+				return packageSource{}, err
+			}
+			source.files = append(source.files, files...)
 		}
-		return packageSource{url: "file://" + packageDir, files: append(files, filepath.Join(dir, "repodata"))}, nil
+		return source, nil
 	}
 	return packageSource{}, fmt.Errorf("%w: no %s packages in %q, which must be a repo URL or the directory of a build", errkind.ErrNotFound, system.Name, repo)
 }
@@ -306,12 +462,12 @@ func (c *Core) copyPackages(ctx context.Context, output io.Writer, host string, 
 	if len(source.files) == 0 {
 		return nil
 	}
-	mkdir := infra.SSH(host, "rm -rf "+packageDir+" && mkdir -p "+packageDir)
+	mkdir := infra.SSH(host, "rm -rf "+source.dir+" && mkdir -p "+source.dir)
 	mkdir.Output = output
 	if err := c.runner.Run(ctx, mkdir); err != nil {
 		return err
 	}
-	scp := infra.SCP(host, packageDir, append([]string{"-r"}, source.files...)...)
+	scp := infra.SCP(host, source.dir, append([]string{"-r"}, source.files...)...)
 	scp.Output = output
 	return c.runner.Run(ctx, scp)
 }

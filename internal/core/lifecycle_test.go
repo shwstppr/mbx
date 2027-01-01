@@ -111,6 +111,11 @@ func TestDestroy(t *testing.T) {
 	}
 	defer os.Chmod(filepath.Join(storage, "primary1"), 0o755)
 
+	plan, err := core.PlanDestroy(context.Background(), "qa1-a-1-kvm")
+	if err != nil || len(plan.VMs) != 2 || plan.Storage != storage || len(runner.changes) != 0 {
+		t.Errorf("got plan %+v, %v, changes %q", plan, err, runner.changes)
+	}
+
 	runner.fail = "undefine up"
 	if err := core.Destroy(context.Background(), "qa1-a-1-kvm"); err == nil {
 		t.Error("expected an error")

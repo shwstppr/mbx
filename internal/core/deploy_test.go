@@ -62,14 +62,14 @@ func (r *deployRunner) Output(_ context.Context, name string, args ...string) (s
 	command := strings.Join(append([]string{name}, args...), " ")
 	switch {
 	case strings.HasSuffix(command, "list --name --all"):
-		return "mbxt-kvm-el8\nmbxt-kvm-el9\nqa1-other-kvm-host1\n" + r.running + "\n", nil
+		return "mbxt-kvm-el8\nmbxt-kvm-el9\nmbxt-kvm-ubuntu24\nqa1-other-kvm-host1\n" + r.running + "\n", nil
 	case strings.HasSuffix(command, "list --name --state-running"):
 		return "mbxt-kvm-el9\n" + r.running + "\n", nil
 	case strings.Contains(command, "net-dumpxml"):
 		return "<network><ip address='10.5.0.1' netmask='255.255.0.0'></ip></network>", nil
 	case name == "getent":
-		if strings.HasSuffix(command, "-mgmt1") {
-			return "10.5.0.60 x", nil
+		if i := strings.LastIndex(command, "-mgmt"); i >= 0 {
+			return "10.5.0.6" + string(command[i+5]-1) + " x", nil
 		}
 		return "10.5.0.7" + command[len(command)-1:] + " x", nil
 	}
@@ -112,7 +112,7 @@ func deployCore(t *testing.T) (*Core, *deployRunner) {
 	return core, runner
 }
 
-var standard = DeployOptions{Name: "a", Type: Standard, MgmtTemplate: "mbxt-kvm-el8", HostTemplate: "mbxt-kvm-el8", Repo: "http://repo/el8", Hosts: 2}
+var standard = DeployOptions{Name: "a", Type: Standard, MgmtTemplate: "mbxt-kvm-el8", HostTemplate: "mbxt-kvm-el8", Repo: "http://repo/el8", Hosts: 2, Servers: 1}
 
 func TestDeploy(t *testing.T) {
 	core, runner := deployCore(t)
@@ -154,7 +154,7 @@ func TestDeploy(t *testing.T) {
 
 func TestDeployDev(t *testing.T) {
 	core, runner := deployCore(t)
-	env, err := core.Deploy(context.Background(), DeployOptions{Name: "a", Type: Dev, HostTemplate: "mbxt-kvm-el8", Hosts: 1})
+	env, err := core.Deploy(context.Background(), DeployOptions{Name: "a", Type: Dev, HostTemplate: "mbxt-kvm-el8", Hosts: 1, Servers: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,8 +235,11 @@ func TestFailedDeployIsKept(t *testing.T) {
 	core, runner := deployCore(t)
 	runner.fail = "cloudstack-setup-databases"
 	env, err := core.Deploy(context.Background(), standard)
-	if err == nil || !strings.Contains(err.Error(), "-mgmt1: script failed") || !strings.Contains(err.Error(), "mbx destroy") {
+	if err == nil || !strings.Contains(err.Error(), "-mgmt1: script failed") {
 		t.Errorf("got %v", err)
+	}
+	if step, fix := errkind.Details(err); step != "install CloudStack" || !strings.Contains(fix, "mbx destroy "+env.Name) {
+		t.Errorf("got step %q, fix %q", step, fix)
 	}
 	if saved, err := core.store.Get(env.Name); err != nil || saved.Status != state.Failed {
 		t.Errorf("saved %+v, %v", saved, err)
@@ -263,6 +266,13 @@ func TestDeployChecks(t *testing.T) {
 		if _, err := core.Deploy(context.Background(), options); !errors.Is(err, test.want) {
 			t.Errorf("%+v: got %v", options, err)
 		}
+		if _, err := core.PlanDeploy(context.Background(), options); !errors.Is(err, test.want) {
+			t.Errorf("%+v: the plan got %v", options, err)
+		}
+	}
+	plan, err := core.PlanDeploy(context.Background(), standard)
+	if err != nil || plan.MemoryGB != 20 || len(plan.VMs) != 3 || plan.VMs[0].Name != "a-mgmt1" || plan.VMs[2].Repo != "http://repo/el8" {
+		t.Errorf("got plan %+v, %v", plan, err)
 	}
 	if envs, _ := core.store.List(); len(envs) != 0 || len(runner.commands) != 0 {
 		t.Errorf("changed something: %v, %v", envs, runner.commands)
@@ -302,5 +312,74 @@ func TestPrefixWriter(t *testing.T) {
 	}
 	if out.String() != "vm: ab\nvm: c\n" {
 		t.Errorf("got %q", out.String())
+	}
+}
+
+func TestDeployUbuntu(t *testing.T) {
+	core, runner := deployCore(t)
+	dir := t.TempDir()
+	for _, file := range []string{"el8/repodata/repomd.xml", "el8/a.rpm", "debian/Packages", "debian/Packages.gz", "debian/Release", "debian/a.deb"} {
+		path := filepath.Join(dir, file)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, repo := range []string{"", dir} {
+		runner.scripts = map[string]string{}
+		options := standard
+		options.HostTemplate, options.Hosts, options.Repo = UbuntuTemplate, 1, repo
+		env, err := core.Deploy(context.Background(), options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if env.VMs[0].OS != "el8" || env.VMs[1].OS != "debian" {
+			t.Errorf("got %+v", env.VMs)
+		}
+		server, host := runner.scripts["10.5.0.60"], runner.scripts["10.5.0.71"]
+		if !strings.Contains(server, "yum install") || strings.Contains(server, "apt-get") || !strings.Contains(host, "apt-get install -y cloudstack-agent") || strings.Contains(host, "yum") {
+			t.Errorf("the server ran: %s\nthe host ran: %s", server, host)
+		}
+		if repo == "" && (!strings.Contains(server, "/el8/4.22'") || !strings.Contains(host, "/debian/4.22'")) {
+			t.Error("wrong default packages")
+		}
+		if repo != "" && (!strings.Contains(server, "/el8/a.rpm") || !strings.Contains(host, "/debian/a.deb") || !strings.Contains(host, "/debian/Packages.gz")) {
+			t.Error("wrong packages of the build")
+		}
+	}
+}
+
+func TestDeployServers(t *testing.T) {
+	core, runner := deployCore(t)
+	options := standard
+	options.Hosts, options.Servers = 1, 3
+	env, err := core.Deploy(context.Background(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(env.With(state.Management)) != 3 {
+		t.Errorf("got %+v", env.VMs)
+	}
+	first := runner.scripts["10.5.0.60"]
+	if !strings.Contains(first, "--deploy-as") || !strings.Contains(first, "SERVERS='10.5.0.60,10.5.0.61,10.5.0.62'") {
+		t.Errorf("the first server ran: %s", first)
+	}
+	for _, ip := range []string{"10.5.0.61", "10.5.0.62"} {
+		got := runner.scripts[ip]
+		if strings.Contains(got, "--deploy-as") || !strings.Contains(got, `cloud:cloud@"$DATABASE"`) || !strings.Contains(got, "DATABASE='10.5.0.60'") {
+			t.Errorf("%s ran: %s", ip, got)
+		}
+	}
+
+	// No other server may start without the database
+	core, runner = deployCore(t)
+	runner.fail = "--deploy-as"
+	if _, err := core.Deploy(context.Background(), options); err == nil {
+		t.Error("expected an error")
+	}
+	if strings.Contains(runner.scripts["10.5.0.61"], `"$DATABASE"`) {
+		t.Error("another server was set up after the first one failed")
 	}
 }

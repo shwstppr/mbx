@@ -25,6 +25,7 @@ import (
 	"io"
 	"net/netip"
 	"sync"
+	"time"
 
 	"github.com/shapeblue/mbx/internal/cloudstack"
 	"github.com/shapeblue/mbx/internal/config"
@@ -48,7 +49,11 @@ type Core struct {
 	// cacheDir has downloads, by default in the cache directory of the user
 	cacheDir string
 	// cloning allows one VM to be cloned at a time
-	cloning      sync.Mutex
+	cloning sync.Mutex
+	// pollInterval is shorter in tests
+	pollInterval time.Duration
+	// warnings is for those of work that runs at the same time
+	warnings     sync.Mutex
 	newZoneMaker func(url string) zoneMaker
 	// releaseLease is replaced in tests
 	releaseLease func(server netip.Addr, lease infra.Lease) error
@@ -74,6 +79,7 @@ func New(cfg *config.Config, options Options) *Core {
 		progress:     &syncWriter{w: options.Progress},
 		prompts:      options.Prompts,
 	}
+	c.pollInterval = 3 * time.Second
 	c.releaseLease = infra.ReleaseLease
 	c.newZoneMaker = func(url string) zoneMaker { return cloudstack.NewClient(url, c.logf) }
 	return c

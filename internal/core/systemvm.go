@@ -92,14 +92,19 @@ func parseSystemVMMetadata(metadata string) (systemVMTemplate, error) {
 
 // downloadTemplate returns the path of a template, which is downloaded only once.
 func (c *Core) downloadTemplate(ctx context.Context, template systemVMTemplate) (string, error) {
-	dir := c.cacheDir
-	if dir == "" {
-		base, err := os.UserCacheDir()
-		if err != nil {
-			return "", err
-		}
-		dir = filepath.Join(base, "mbx", "systemvm")
+	dir, err := c.cache("systemvm")
+	if err != nil {
+		return "", err
 	}
 	path := filepath.Join(dir, template.file)
 	return path, c.download(ctx, template.url, path, template.checksum, sha512.New)
+}
+
+// cache returns the directory for downloads of a kind.
+func (c *Core) cache(kind string) (string, error) {
+	if c.cacheDir != "" {
+		return c.cacheDir, nil
+	}
+	base, err := os.UserCacheDir()
+	return filepath.Join(base, "mbx", kind), err
 }

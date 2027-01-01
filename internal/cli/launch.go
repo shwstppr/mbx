@@ -32,7 +32,7 @@ func (a *app) launch(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if env.Hypervisor != "kvm" {
+	if env.Hypervisor != "kvm" && env.Hypervisor != "simulator" {
 		return a.legacy(ctx, []string{"launch", env.Name})
 	}
 	server, err := a.core.Launch(ctx, env.Name)

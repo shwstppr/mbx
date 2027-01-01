@@ -23,6 +23,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"slices"
 	"strings"
 
 	"github.com/shapeblue/mbx/internal/core"
@@ -31,12 +33,16 @@ import (
 	"github.com/shapeblue/mbx/internal/infra"
 )
 
-const initUsage = `Usage: mbx init [--check | --all | <template>...]
+const initUsage = `Usage: mbx init [--check | --all | <template>... [--image <file>]]
 
 Checks this machine, makes the network of the VMs, and downloads KVM templates
 (default: ` + core.DefaultTemplate + `). It can be run again, and keeps what exists.
 
+Template ` + core.UbuntuTemplate + ` is made here, from the Ubuntu 24.04 server cloud
+image. That takes some minutes.
+
 Options:
+  --image <file>  use this cloud image for it, and do not download one
   --check  only check the machine, and change nothing
   --all    download the templates of all hypervisors with the old script, which VMware and
            XenServer/XCP-ng environments need. It makes all templates again, and uses sudo.
@@ -47,15 +53,24 @@ func (a *app) init(ctx context.Context, args []string) error {
 	flags.SetOutput(io.Discard)
 	check := flags.Bool("check", false, "")
 	all := flags.Bool("all", false, "")
-	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
+	image := flags.String("image", "", "")
+	templates, err := parseRest(flags, args)
+	if errors.Is(err, flag.ErrHelp) {
 		fmt.Fprint(a.stdout, initUsage)
 		return nil
 	} else if err != nil {
-		return fmt.Errorf("%w: %w, see 'mbx init --help'", errkind.ErrUsage, err)
+		return fmt.Errorf("%w, see 'mbx init --help'", err)
 	}
-	templates := flags.Args()
 	if (*check && *all) || ((*check || *all) && len(templates) > 0) {
 		return fmt.Errorf("%w: see 'mbx init --help'", errkind.ErrUsage)
+	}
+	if *image != "" {
+		if !slices.Contains(templates, core.UbuntuTemplate) {
+			return fmt.Errorf("%w: --image is only for %s", errkind.ErrUsage, core.UbuntuTemplate)
+		}
+		if info, err := os.Stat(*image); err != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("%w: image %s", errkind.ErrNotFound, *image)
+		}
 	}
 	if *all {
 		return a.initAll(ctx)
@@ -94,7 +109,7 @@ func (a *app) init(ctx context.Context, args []string) error {
 	if *check {
 		return nil
 	}
-	if err := a.core.Init(ctx, templates); err != nil {
+	if err := a.core.Init(ctx, templates, *image); err != nil {
 		return err
 	}
 	if a.json {

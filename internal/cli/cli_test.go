@@ -30,6 +30,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shapeblue/mbx/internal/guest"
 	"github.com/shapeblue/mbx/internal/infra"
 )
 
@@ -105,7 +106,15 @@ func TestJSONErrors(t *testing.T) {
 		{[]string{"job", "status"}, exitUsage, "usage"},
 		{[]string{"job", "nonsense", "x"}, exitUsage, "usage"},
 		{[]string{"job", "status", "x"}, exitNotFound, "not_found"},
-		{[]string{"upgrade"}, exitError, "failed"},
+		{[]string{"agentscp"}, exitError, "failed"},
+		{[]string{"upgrade"}, exitUsage, "usage"},
+		{[]string{"upgrade", "a"}, exitUsage, "usage"},
+		{[]string{"upgrade", "a", "--build", "nope"}, exitNotFound, "not_found"},
+		{[]string{"upgrade", "a", "--build", "../x"}, exitUsage, "usage"},
+		{[]string{"upgrade", "a", "http://x", "--build=4.22"}, exitUsage, "usage"},
+		{[]string{"deploy", "a", "--build", "nope"}, exitNotFound, "not_found"},
+		{[]string{"upgrade", "a", "http://x", "--rollback"}, exitUsage, "usage"},
+		{[]string{"upgrade", "a", "http://x", "--skip-hosts", "--hosts=1.2.3.4"}, exitUsage, "usage"},
 		{[]string{"deploy", "a", "--hostcount=3"}, exitUsage, "usage"},
 		{[]string{"deploy", "a", "b", "c", "d", "e"}, exitUsage, "usage"},
 		{[]string{"dev", "a", "--nope"}, exitUsage, "usage"},
@@ -118,10 +127,22 @@ func TestJSONErrors(t *testing.T) {
 	}
 }
 
+func TestErrorDetails(t *testing.T) {
+	installation(t, "")
+	_, result, _ := call(t, "destroy", "nope")
+	failure, _ := result["error"].(map[string]any)
+	if result["format"] != 1.0 || !strings.Contains(fmt.Sprint(failure["fix"]), "mbx list") || failure["step"] != nil {
+		t.Errorf("got %v", result)
+	}
+	if _, _, errOut, _ := run(t, "destroy", "nope"); !strings.Contains(errOut, "To fix it: see the environments") {
+		t.Errorf("got %q", errOut)
+	}
+}
+
 func TestLegacyJSONKeepsStdoutClean(t *testing.T) {
 	installation(t, `echo "progress $*"`)
-	code, result, stderr := call(t, "upgrade", "env", "--json")
-	if code != exitOK || result["result"] != "ok" || stderr != "progress upgrade env\n" {
+	code, result, stderr := call(t, "agentscp", "env", "--json")
+	if code != exitOK || result["result"] != "ok" || stderr != "progress agentscp env\n" {
 		t.Errorf("got code %d, %v, stderr %q", code, result, stderr)
 	}
 }
@@ -134,7 +155,7 @@ func TestBackgroundJob(t *testing.T) {
 		code  int
 		state string
 	}{"good": {exitOK, "succeeded"}, "bad": {exitError, "failed"}} {
-		code, job, _ := call(t, "upgrade", name, "--background")
+		code, job, _ := call(t, "agentscp", name, "--background")
 		id, _ := job["id"].(string)
 		if code != exitOK || id == "" {
 			t.Fatalf("got code %d, %v", code, job)
@@ -146,9 +167,22 @@ func TestBackgroundJob(t *testing.T) {
 			t.Errorf("%s: got %v", name, job)
 		}
 		var log bytes.Buffer
-		if Run(context.Background(), []string{"job", "logs", id}, &log, &log); !strings.HasPrefix(log.String(), "log upgrade "+name+"\n") {
+		if Run(context.Background(), []string{"job", "logs", id}, &log, &log); !strings.HasPrefix(log.String(), "log agentscp "+name+"\n") {
 			t.Errorf("%s: got log %q", name, log.String())
 		}
+	}
+}
+
+func TestJobWaitTimeout(t *testing.T) {
+	installation(t, "sleep 30")
+	t.Setenv("TEST_AS_MBX", "1")
+	_, job, _ := call(t, "agentscp", "x", "--background")
+	id, _ := job["id"].(string)
+	if code, result, _ := call(t, "job", "wait", id, "--timeout", "100ms"); code != exitConflict || !strings.Contains(fmt.Sprint(result), "still running") {
+		t.Errorf("got code %d, %v", code, result)
+	}
+	if code, job, _ := call(t, "job", "cancel", id); code != exitOK || job["state"] != "cancelled" {
+		t.Errorf("got code %d, %v", code, job)
 	}
 }
 
@@ -195,7 +229,7 @@ func TestPackageOptions(t *testing.T) {
 func TestOtherHypervisorsUseLegacy(t *testing.T) {
 	for _, test := range []struct{ args, want string }{
 		{"deploy a mbxt-kvm-el8 mbxt-vmware8 http://r --hostcount=1", "deploy a mbxt-kvm-el8 mbxt-vmware8 http://r --hostcount=1"},
-		{"deploy --hostcount 1 a --host-template mbxt-xcpng83", "deploy a mbxt-kvm-el8 mbxt-xcpng83 " + defaultRepo + " --hostcount=1"},
+		{"deploy --hostcount 1 a --host-template mbxt-xcpng83", "deploy a mbxt-kvm-el8 mbxt-xcpng83 " + guest.EL.Repo + " --hostcount=1"},
 		{"dev a mbxt-vmware8", "dev a mbxt-vmware8"},
 	} {
 		if code, _, errOut, legacy := run(t, strings.Fields(test.args)...); code != exitOK || strings.Join(legacy, " ") != test.want {
@@ -212,7 +246,7 @@ func TestUnknownCommand(t *testing.T) {
 }
 
 func TestLegacyCommandsKeepTheirArguments(t *testing.T) {
-	args := []string{"upgrade", "my env", "--x=1", ""}
+	args := []string{"agentscp", "my env", "--x=1", ""}
 	if code, _, _, legacy := run(t, args...); code != exitOK || !reflect.DeepEqual(legacy, args) {
 		t.Errorf("got code %d, legacy %q", code, legacy)
 	}
@@ -257,7 +291,7 @@ func TestInit(t *testing.T) {
 
 func TestWithoutLegacy(t *testing.T) {
 	isolate(t, t.TempDir())
-	for _, args := range [][]string{{"upgrade", "1.2.3.4", "http://x"}, {"init", "--all"}} {
+	for _, args := range [][]string{{"agentscp", "1.2.3.4"}, {"init", "--all"}} {
 		code, result, _ := call(t, args...)
 		if code != exitUsage || !strings.Contains(fmt.Sprint(result), "git checkout") {
 			t.Errorf("%v: got code %d, %v", args, code, result)

@@ -38,6 +38,6 @@ fi
 
 for file in $FILES; do
   echo "Starting test: $file"
-  nosetests-3.4 --with-xunit --xunit-file=$LOGDIR/$(basename $file).xml --with-marvin --marvin-config=marvin.cfg -s -a tags=advanced $file
+  /marvin/venv/bin/nosetests --with-xunit --xunit-file=$LOGDIR/$(basename $file).xml --with-marvin --marvin-config=marvin.cfg -s -a tags=advanced $file
 done
 

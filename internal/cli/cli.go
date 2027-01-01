@@ -19,6 +19,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -69,7 +70,7 @@ Commands:
   list       list environments and templates
   deploy     create a QA environment: a management server and one or two hosts
   launch     launch the zone of a QA environment
-  test       show how to run the Marvin tests
+  test       run Marvin tests on a launched environment
   dev        create a dev environment with a single host
   agentscp   copy KVM agent changes to a dev environment and restart the agent
   upgrade    upgrade the CloudStack packages of a running environment
@@ -90,7 +91,7 @@ current state, 130 interrupted
 `
 
 // legacyCommands are not ported to Go yet, so mbx-legacy runs them.
-var legacyCommands = []string{"test", "agentscp", "upgrade"}
+var legacyCommands = []string{"agentscp"}
 
 // commands are the ones in Go.
 var commands = map[string]func(a *app, ctx context.Context, args []string) error{
@@ -99,6 +100,8 @@ var commands = map[string]func(a *app, ctx context.Context, args []string) error
 	"deploy":  (*app).deploy,
 	"dev":     (*app).dev,
 	"launch":  (*app).launch,
+	"upgrade": (*app).upgrade,
+	"test":    (*app).test,
 	"package": (*app).packageCommand,
 	"start":   (*app).start,
 	"stop":    (*app).stop,
@@ -239,17 +242,42 @@ func (a *app) runLegacy(ctx context.Context, args []string, stdout io.Writer) er
 	return nil
 }
 
+// jsonFormat is in every JSON result. It changes only when a program that reads the
+// results could break, not when something is added.
+const jsonFormat = 1
+
+// printJSON prints an object, with the format number as its first value.
 func (a *app) printJSON(value any) error {
-	encoder := json.NewEncoder(a.stdout)
-	encoder.SetIndent("", "  ")
+	data := new(bytes.Buffer)
+	encoder := json.NewEncoder(data)
 	encoder.SetEscapeHTML(false)
-	return encoder.Encode(value)
+	if err := encoder.Encode(value); err != nil {
+		return err
+	}
+	rest := bytes.TrimSpace(data.Bytes())
+	if len(rest) < 2 || rest[0] != '{' {
+		return fmt.Errorf("the result is no JSON object: %.20s", rest)
+	}
+	document := fmt.Appendf(nil, `{"format": %d`, jsonFormat)
+	if len(rest) > 2 {
+		document = append(document, ',')
+	}
+	indented := new(bytes.Buffer)
+	if err := json.Indent(indented, append(document, rest[1:]...), "", "  "); err != nil {
+		return err
+	}
+	indented.WriteByte('\n')
+	_, err := indented.WriteTo(a.stdout)
+	return err
 }
 
 // exitCode reports an error and returns the exit code for it.
 func (a *app) exitCode(err error) int {
 	if err == nil {
 		return exitOK
+	}
+	if errors.Is(err, errTestsFailed) {
+		return exitError
 	}
 	code, name := exitError, "failed"
 	for _, kind := range errorKinds {
@@ -258,10 +286,24 @@ func (a *app) exitCode(err error) int {
 			break
 		}
 	}
+	step, fix := errkind.Details(err)
 	if a.json {
-		a.printJSON(map[string]any{"error": map[string]string{"kind": name, "message": err.Error()}})
-	} else {
-		fmt.Fprintln(a.stderr, "mbx:", err)
+		failure := map[string]string{"kind": name, "message": err.Error()}
+		if step != "" {
+			failure["step"] = step
+		}
+		if fix != "" {
+			failure["fix"] = fix
+		}
+		a.printJSON(map[string]any{"error": failure})
+		return code
+	}
+	fmt.Fprintln(a.stderr, "mbx:", err)
+	if step != "" {
+		fmt.Fprintln(a.stderr, "Failed step:", step)
+	}
+	if fix != "" {
+		fmt.Fprintln(a.stderr, "To fix it:", fix)
 	}
 	return code
 }

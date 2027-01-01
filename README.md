@@ -154,9 +154,8 @@ An all-in-one box needs 12 GB of memory. Other environments also need NFS storag
 machine, see below.
 
 Environments and templates are in `/var/lib/mbx`. Settings are in `/etc/mbx/config.toml`,
-such as `network` for when 172.20.0.0/16 is in use. The package does not have the commands
-that still need the old script: `upgrade`, `agentscp` and environments with VMware,
-XenServer or XCP-ng. Use a checkout for those, as the rest of this section describes.
+such as `network` for when 172.20.0.0/16 is in use. The package does not have what still
+needs the old script: `agentscp` and environments with VMware, XenServer or XCP-ng. Use a checkout for those, as the rest of this section describes.
 
 Video: https://shapeblue-engineering-videos.s3.eu-west-1.amazonaws.com/mbx/mbx-installation.mp4
 
@@ -277,6 +276,12 @@ On EL8 (Rocky Linux 8):
 template. Name other KVM templates to get those, as in `mbx init mbxt-kvm-el9`. What
 exists already is kept.
 
+The Ubuntu 24.04 template is not downloaded but made on the machine, from the official
+server cloud image. That image is downloaded too, unless you give one:
+
+    mbx init mbxt-kvm-ubuntu24
+    mbx init mbxt-kvm-ubuntu24 --image ~/ubuntu-24.04-server-cloudimg-amd64.img
+
 `mbx init --all` gets the templates of all hypervisors, which VMware and XenServer/XCP-ng
 environments need. It updates all templates and domain xmls, so ensure that no mbx VMs
 are running.
@@ -353,6 +358,10 @@ what kind it is:
 | 4 | `conflict` | not possible in the current state |
 | 130 | `interrupted` | the command was interrupted |
 
+Each document has the number of its format in `format`. An error has its `kind` and
+`message`, and where known the failed `step` and a `fix`. `deploy`, `upgrade` and
+`destroy` take `--dry-run` to only check and show what they would do.
+
 Without `--json`, commands that `mbx-legacy` runs keep their old exit codes.
 
 Long commands can run in the background, also after logging out:
@@ -388,7 +397,7 @@ smoketests on them.
       list: lists available environments
       deploy: creates QA env with two monkeybox VMs and creates marvin cfg file
       launch: launches QA env zone using environment's marvin cfg file
-      test: start marvin tests
+      test: runs Marvin tests on a launched env and reports the results
       dev: creates dev env with a single monkeybox VM and creates marvin cfg file
       agentscp: updates KVM agent in dev environment using scp and restarts it
       ssh: ssh into a mbx VM
@@ -406,7 +415,7 @@ smoketests on them.
 
 2. To build packages using `mbx`:
 
-    mbx package --repo <repo, default: shapeblue/cloudstack> --tag <tag|branch|PR, default: main> --distro <distro - el7|el8|el9|el10|debian, default: el8> --output-dir <output directory, default: /export/testing/builds> --flags <maven build flags, default: ''> --github-token <github token, optional, falls back to GITHUB_TOKEN env var>
+    mbx package --repo <repo, default: shapeblue/cloudstack> --tag <tag|branch|PR, default: main> --distro <distro - el7|el8|el9|el10|debian|simulator, default: el8> --output-dir <output directory, default: /export/testing/builds> --flags <maven build flags, default: ''> --github-token <github token, optional, falls back to GITHUB_TOKEN env var>
 
 Downloaded Maven dependencies (jars, poms) are cached on the host per distro under
 `/export/testing/maven-cache/<distro>` (override with `--maven-cache-dir` or the
@@ -422,6 +431,8 @@ the commit, so a newer build of the same branch installs as an upgrade:
     cloudstack-management-4.22.1.1-20270101093000.4.22.gabc12345.noarch.rpm
     cloudstack-management-4.22.1.1-20270101093000.pr123.gabc12345.noarch.rpm
     cloudstack-management_4.22.1.1+20270101093000.4.22.gabc12345_all.deb
+
+`build.json` in the output directory has the repo, commit, version and time of the build.
 
 The output directory is a package repository, for yum or apt. To install from it
 on Ubuntu or Debian when it is served over HTTP:
@@ -447,7 +458,27 @@ Examples:
 Examples with other packages, from a repository or from a local `mbx package` build:
 
     mbx deploy cs422-kvm --repo http://download.cloudstack.org/el/8/4.22/
+    mbx deploy cs422-mine --build 4.22          # from 'mbx package --tag 4.22'
     mbx deploy cs422-mine --repo /export/testing/builds/4.22
+
+An environment can have up to three management servers, which share the database of the
+first one. The hosts are spread over them:
+
+    mbx deploy 422-multi --mgmt-count 2 --hostcount 1
+
+Examples with Ubuntu 24.04, which installs the Debian packages. `--build` finds the
+packages for each OS when they were built for both:
+
+    mbx deploy u24-box --type all-in-one --host-template mbxt-kvm-ubuntu24
+    mbx deploy u24-host --hostcount 1 --host-template mbxt-kvm-ubuntu24 --build 4.22
+
+A simulator environment needs no VMs or packages. It is a container that runs a build of
+any branch or PR, with hosts that do not exist. It is good for work on the API, the UI
+and business logic, but not for what needs real hosts, storage or networks:
+
+    mbx package --tag 4.22 --distro simulator
+    mbx deploy sim --type simulator --build 4.22
+    mbx launch <name of the env>
 
 The templates and the repository can also be given by position, which is how to
 deploy VMware and XenServer/XCP-ng environments:
@@ -462,27 +493,44 @@ deploy VMware and XenServer/XCP-ng environments:
 For KVM environments this creates the zone that `boxes/<name of the env>/marvin.cfg`
 describes, which can be changed before, and waits until its system VMs are up.
 
-4. To run smoketests, run:
+4. To run Marvin tests, which are installed when the environment is launched, run:
 
-    mbx list # find your environment
-    mbx ssh <name of the mbx mgmt server VM>
-    cd /marvin
-    bash -x smoketests.sh
+    mbx test <environment> test_service_offerings test_vm_life_cycle
+    mbx --background test <environment> --all   # all smoke tests, which takes many hours
+
+`mbx test --help` lists the options. Results are also kept in
+`boxes/<name of the env>/tests`, with the log of each file. Marvin has its own Python 3.12
+in `/marvin/venv` on the management server, as the tests do not work with the Python of
+EL8.
 
 5. To upgrade CloudStack on a running environment with new packages, run:
 
-    mbx upgrade <mgmt server IP> <packages url> [--hosts=ip1,ip2] [--skip-hosts]
+    mbx upgrade <environment> <repo>   # 'mbx upgrade --help' lists the options
 
-The packages url may point to the EL distro folder (with `repodata/repomd.xml`)
-or its parent, in which case the distro folder (e.g. `el8`) of each VM is used:
+The repo is a URL or the directory of a local build, with the packages itself or
+in a directory for the OS (e.g. `el8`). A management server that mbx did not make
+can be given by its IP address:
 
-    mbx upgrade 172.20.1.10 http://192.168.1.50/files/builds/4.22.0-veeam-kvm-shapeblue02/el8/
+    mbx upgrade qa1-mytest-2fcd26d4-kvm --build 4.22   # from 'mbx package --tag 4.22'
+    mbx upgrade qa1-mytest-2fcd26d4-kvm /export/testing/builds/4.22
     mbx upgrade 172.20.1.10 http://192.168.1.50/files/builds/4.22.0-veeam-kvm-shapeblue02/
 
-This backs up the `cloud` and `cloud_usage` databases on the management server,
-upgrades the management server packages, waits for it to come up, upgrades
-`cloudstack-agent` on KVM hosts discovered from the database and finally
-reinstalls Marvin on the management server.
+This checks all VMs and downloads the packages first. It then saves the databases,
+upgrades the management server, waits for it to come up, upgrades the KVM hosts of
+the environment and of the CloudStack database, and installs the new Marvin. Guest
+VMs keep running.
+
+CloudStack upgrades its database only when its version changes. If a rebuild of the
+same version has schema changes, mbx warns and saves them as a diff on the management
+server, to apply by hand.
+
+To go back to the packages, settings and databases of before the last upgrade, run:
+
+    mbx upgrade <environment> --rollback
+
+What was changed in CloudStack after the upgrade is lost. This needs the repository of
+the old packages to still have them. What a rollback needs is in `/root/mbx-upgrades`
+on the VMs.
 
 6. To destroy your mbx environment, run:
 

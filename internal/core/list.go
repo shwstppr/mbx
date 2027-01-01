@@ -70,6 +70,12 @@ func (c *Core) List(ctx context.Context) (*Listing, error) {
 		return nil, err
 	}
 
+	// Docker is not needed on a machine without such environments
+	all, err := c.vms(ctx, envs...)
+	if err != nil {
+		return nil, err
+	}
+
 	listing := &Listing{Envs: make([]EnvStatus, len(envs)), Templates: []string{}}
 	for name := range defined {
 		if strings.HasPrefix(name, templatePrefix) {
@@ -83,7 +89,7 @@ func (c *Core) List(ctx context.Context) (*Listing, error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			listing.Envs[i] = c.envStatus(ctx, env, defined)
+			listing.Envs[i] = c.envStatus(ctx, env, all)
 		}()
 	}
 	wg.Wait()
@@ -142,7 +148,7 @@ func (c *Core) vmStatus(ctx context.Context, envVM state.VM, defined map[string]
 		return vm
 	}
 	vm.State = Running
-	vm.IP = c.libvirt.IP(ctx, vm.Name)
+	vm.IP = c.addressOf(ctx, envVM)
 	if vm.IP != "" && envVM.Has(state.Management) {
 		vm.URL = "http://" + vm.IP + ":8080/client"
 	}

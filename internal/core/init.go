@@ -38,13 +38,14 @@ const DefaultTemplate = templatePrefix + "kvm-el8"
 
 // Init makes the network, downloads templates and makes their VMs. It leaves alone what
 // is there already.
-func (c *Core) Init(ctx context.Context, templates []string) error {
+// The image is for the Ubuntu template, or empty to download one.
+func (c *Core) Init(ctx context.Context, templates []string, image string) error {
 	checksums, err := c.templateChecksums()
 	if err != nil {
 		return err
 	}
 	for _, name := range templates {
-		if checksums[name] == "" {
+		if checksums[name] == "" && name != UbuntuTemplate {
 			return fmt.Errorf("%w: template %s", errkind.ErrNotFound, name)
 		}
 	}
@@ -60,7 +61,7 @@ func (c *Core) Init(ctx context.Context, templates []string) error {
 		return err
 	}
 	for _, name := range templates {
-		if err := c.initTemplate(ctx, name, checksums[name]); err != nil {
+		if err := c.initTemplate(ctx, name, checksums[name], image); err != nil {
 			return fmt.Errorf("template %s: %w", name, err)
 		}
 	}
@@ -125,7 +126,7 @@ func (c *Core) templateChecksums() (map[string]string, error) {
 	return checksums, nil
 }
 
-func (c *Core) initTemplate(ctx context.Context, name, checksum string) error {
+func (c *Core) initTemplate(ctx context.Context, name, checksum, image string) error {
 	vms, err := c.libvirt.VMs(ctx)
 	if err != nil {
 		return err
@@ -140,18 +141,26 @@ func (c *Core) initTemplate(ctx context.Context, name, checksum string) error {
 			return nil
 		}
 	}
+	if name == UbuntuTemplate {
+		return c.buildTemplate(ctx, image)
+	}
 	file := strings.TrimPrefix(name, templatePrefix) + ".qcow2"
 	disk := filepath.Join(c.templatesDir, file)
 	if err := c.download(ctx, templateURL+file, disk, checksum, md5.New); err != nil {
 		return err
 	}
-	data, err := os.ReadFile(filepath.Join(c.root, "templates", "xmls", name+".xml"))
+	xml, err := c.templateXML(name, disk)
 	if err != nil {
 		return err
 	}
-	xml := strings.ReplaceAll(string(data), "/export/monkeybox/templates/"+file, disk)
 	c.logf("Making template %s", name)
 	return withFile(xml, func(file string) error { return c.libvirt.DefineVM(ctx, file) })
+}
+
+// templateXML returns the definition of the VM of a template.
+func (c *Core) templateXML(name, disk string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(c.root, "templates", "xmls", name+".xml"))
+	return strings.ReplaceAll(string(data), "/export/monkeybox/templates/"+filepath.Base(disk), disk), err
 }
 
 func exist(files []string) bool {

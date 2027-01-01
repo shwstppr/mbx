@@ -56,7 +56,7 @@ func TestListLegacy(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Env{
-		{Name: "qa12-my-test-2fcd26d4-kvm", Kind: "qa", Slot: 12, Hypervisor: "kvm", VMs: []VM{{"a-mgmt1", []Role{Management}}, {"a-host1", []Role{Host}}}},
+		{Name: "qa12-my-test-2fcd26d4-kvm", Kind: "qa", Slot: 12, Hypervisor: "kvm", VMs: []VM{{Name: "a-mgmt1", Roles: []Role{Management}}, {Name: "a-host1", Roles: []Role{Host}}}},
 		{Name: "dev1-feature-xcp", Kind: "dev", Slot: 1, Hypervisor: "xcp", VMs: []VM{}},
 	}
 	if !reflect.DeepEqual(envs, want) {
@@ -66,7 +66,7 @@ func TestListLegacy(t *testing.T) {
 
 func TestSaveAndLoad(t *testing.T) {
 	store := Store{Dir: t.TempDir()}
-	env := Env{Name: "anything", Kind: "qa", Slot: 3, Hypervisor: "kvm", VMs: []VM{{"vm1", []Role{Management, Host}}}}
+	env := Env{Name: "anything", Kind: "qa", Slot: 3, Hypervisor: "kvm", VMs: []VM{{Name: "vm1", Roles: []Role{Management, Host}}}}
 	if err := store.Save(env); err != nil {
 		t.Fatal(err)
 	}
