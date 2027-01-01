@@ -34,6 +34,8 @@ type Config struct {
 	Root string `toml:"-"`
 	// BoxesDir holds the environments and their VM disks.
 	BoxesDir string `toml:"boxes_dir"`
+	// JobsDir holds the state and logs of background jobs.
+	JobsDir string `toml:"jobs_dir"`
 	// LibvirtURI is the libvirt connection that VMs run on.
 	LibvirtURI string `toml:"libvirt_uri"`
 }
@@ -48,6 +50,7 @@ func Load() (*Config, error) {
 	cfg := &Config{
 		Root:       root,
 		BoxesDir:   filepath.Join(root, "boxes"),
+		JobsDir:    filepath.Join(root, "jobs"),
 		LibvirtURI: "qemu:///system",
 	}
 
@@ -69,8 +72,10 @@ func Load() (*Config, error) {
 	if unknown := meta.Undecoded(); len(unknown) > 0 {
 		return nil, fmt.Errorf("config file %s: unknown setting %q", path, unknown[0].String())
 	}
-	if !filepath.IsAbs(cfg.BoxesDir) {
-		return nil, fmt.Errorf("config file %s: boxes_dir must be an absolute path", path)
+	for name, dir := range map[string]string{"boxes_dir": cfg.BoxesDir, "jobs_dir": cfg.JobsDir} {
+		if !filepath.IsAbs(dir) {
+			return nil, fmt.Errorf("config file %s: %s must be an absolute path", path, name)
+		}
 	}
 	return cfg, nil
 }

@@ -40,7 +40,7 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{Root: "/opt/mbx", BoxesDir: "/opt/mbx/boxes", LibvirtURI: "qemu:///system"}
+	want := Config{Root: "/opt/mbx", BoxesDir: "/opt/mbx/boxes", JobsDir: "/opt/mbx/jobs", LibvirtURI: "qemu:///system"}
 	if *cfg != want {
 		t.Errorf("got %+v, want %+v", *cfg, want)
 	}

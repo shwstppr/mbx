@@ -288,10 +288,41 @@ Settings can be changed in `~/.config/mbx/config.toml`, or the file named in
 `MBX_CONFIG`. These are the defaults, for a checkout in `/export/monkeybox`:
 
     boxes_dir = "/export/monkeybox/boxes"
+    jobs_dir = "/export/monkeybox/jobs"
     libvirt_uri = "qemu:///system"
 
 `mbx-legacy` does not read this file. Until all commands are rewritten, change
 `boxes_dir` only if `mbx-legacy` uses the same directory.
+
+### Scripts and agents
+
+Add `--json` to any command, except `ssh` and `job logs`, to get one JSON document on
+stdout. Progress goes to stderr. A failure is a document too, and the exit code says
+what kind it is:
+
+    {"error": {"kind": "not_found", "message": "..."}}
+
+| Exit code | Kind | Meaning |
+|---|---|---|
+| 0 | | success |
+| 1 | `failed` | the command failed |
+| 2 | `usage` | the command was called in a wrong way |
+| 3 | `not_found` | there is no such environment, job or other item |
+| 4 | `conflict` | not possible in the current state |
+| 130 | `interrupted` | the command was interrupted |
+
+Without `--json`, commands that `mbx-legacy` runs keep their old exit codes.
+
+Long commands can run in the background, also after logging out:
+
+    id=$(mbx package --tag 4.22 --background)
+    mbx job status $id --json
+    mbx job logs $id -f
+    mbx job wait $id
+    mbx job cancel $id
+
+Background jobs cannot ask for a password, so a command that needs one fails instead
+of waiting for it.
 
 To work on `mbx` itself, run its tests with:
 

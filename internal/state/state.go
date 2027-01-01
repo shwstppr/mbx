@@ -101,22 +101,26 @@ func (s Store) Load(name string) (Env, error) {
 	return env, nil
 }
 
-// Save writes env.json. It replaces the file in one step, so that a reader never
-// sees half of it.
+// Save writes env.json.
 func (s Store) Save(env Env) error {
 	if err := checkName(env.Name); err != nil {
 		return err
 	}
 	env.Version = Version
-	data, err := json.MarshalIndent(env, "", "  ")
-	if err != nil {
-		return err
-	}
 	dir := filepath.Join(s.Dir, env.Name)
 	if err := os.MkdirAll(dir, 0o775); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, envFile+".*")
+	return WriteJSON(filepath.Join(dir, envFile), env)
+}
+
+// WriteJSON writes a file in one step, so that a reader never sees half of it.
+func WriteJSON(path string, value any) error {
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
 	if err != nil {
 		return err
 	}
@@ -131,7 +135,7 @@ func (s Store) Save(env Env) error {
 	if err := os.Chmod(tmp.Name(), 0o664); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), filepath.Join(dir, envFile))
+	return os.Rename(tmp.Name(), path)
 }
 
 // legacyName matches names such as qa1-mytest-2fcd26d4-kvm and dev1-mytest-kvm.

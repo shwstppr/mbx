@@ -20,18 +20,24 @@ package cli
 import (
 	"context"
 	"fmt"
-	"io"
 	"strings"
 	"text/tabwriter"
 
-	"github.com/shapeblue/mbx/internal/core"
+	"github.com/shapeblue/mbx/internal/errkind"
 )
 
-func list(ctx context.Context, c *core.Core, stdout io.Writer) error {
-	listing, err := c.List(ctx)
+func (a *app) list(ctx context.Context, args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("%w: list takes no arguments", errkind.ErrUsage)
+	}
+	listing, err := a.core.List(ctx)
 	if err != nil {
 		return err
 	}
+	if a.json {
+		return a.printJSON(listing)
+	}
+	stdout := a.stdout
 	if len(listing.Envs) == 0 {
 		fmt.Fprint(stdout, "No mbx environments found\n\n")
 	}

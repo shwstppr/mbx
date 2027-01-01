@@ -20,28 +20,48 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"syscall"
 
 	"github.com/shapeblue/mbx/internal/config"
 	"github.com/shapeblue/mbx/internal/core"
+	"github.com/shapeblue/mbx/internal/errkind"
 	"github.com/shapeblue/mbx/internal/infra"
+	"github.com/shapeblue/mbx/internal/jobs"
 )
 
-// Exit codes.
+// Exit codes. They are in the help, and programs depend on them.
 const (
-	exitOK    = 0
-	exitError = 1
-	exitUsage = 2
+	exitOK          = 0
+	exitError       = 1
+	exitUsage       = 2
+	exitNotFound    = 3
+	exitConflict    = 4
+	exitInterrupted = 130
 )
+
+// errorKinds gives the exit code and the JSON name of each kind of error.
+var errorKinds = []struct {
+	err  error
+	code int
+	name string
+}{
+	{errkind.ErrUsage, exitUsage, "usage"},
+	{errkind.ErrNotFound, exitNotFound, "not_found"},
+	{errkind.ErrConflict, exitConflict, "conflict"},
+	{context.Canceled, exitInterrupted, "interrupted"},
+}
 
 const usage = `mbx builds, deploys and tests CloudStack environments.
 
-Usage: mbx <command> [arguments]
+Usage: mbx [--json] [--background] <command> [arguments]
 
 Commands:
   init       initialise monkeynet and the VM templates
@@ -57,7 +77,15 @@ Commands:
   start      start all VMs of an environment
   stop       stop all VMs of an environment
   destroy    destroy an environment
+  job        list, follow and cancel background jobs, see 'mbx job help'
   help       show this help
+
+Options:
+  --json        print the result as one JSON document, and all other output to stderr
+  --background  run the command as a background job and print its ID
+
+Exit codes: 0 success, 1 failure, 2 wrong usage, 3 not found, 4 not possible in the
+current state, 130 interrupted
 `
 
 // legacyCommands are not ported to Go yet, so mbx-legacy runs them.
@@ -66,49 +94,125 @@ var legacyCommands = []string{
 	"ssh", "start", "stop", "destroy",
 }
 
+// foregroundCommands make no sense as a background job or with a JSON result.
+var foregroundCommands = []string{"ssh", "job", "help"}
+
 // execLegacy replaces this process with mbx-legacy. It returns only on failure.
 var execLegacy = func(root string, args []string) error {
 	path := filepath.Join(root, "mbx-legacy")
 	return fmt.Errorf("running %s: %w", path, syscall.Exec(path, append([]string{path}, args...), os.Environ()))
 }
 
-// Run runs a command and returns the exit code of the program.
-func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		fmt.Fprint(stdout, usage)
-		return exitOK
-	}
-	command, args := args[0], args[1:]
-	switch command {
-	case "help", "-h", "--help":
-		fmt.Fprint(stdout, usage)
-		return exitOK
-	}
-
-	cfg, err := config.Load()
-	if err != nil {
-		return fail(stderr, err)
-	}
-	switch {
-	case command == "list":
-		if len(args) > 0 {
-			fmt.Fprintln(stderr, "Usage: mbx list")
-			return exitUsage
-		}
-		err = list(ctx, core.New(cfg, infra.Exec{}), stdout)
-	case slices.Contains(legacyCommands, command):
-		err = execLegacy(cfg.Root, append([]string{command}, args...))
-	default:
-		fmt.Fprintf(stderr, "mbx: unknown command %q, run 'mbx help' to see the commands\n", command)
-		return exitUsage
-	}
-	if err != nil {
-		return fail(stderr, err)
-	}
-	return exitOK
+// app is one call of the command line.
+type app struct {
+	cfg    *config.Config
+	core   *core.Core
+	jobs   jobs.Store
+	json   bool
+	stdout io.Writer
+	stderr io.Writer
 }
 
-func fail(stderr io.Writer, err error) int {
-	fmt.Fprintln(stderr, "mbx:", err)
-	return exitError
+// Run runs a command and returns the exit code of the program.
+func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	args, asJSON, background := globalOptions(args)
+	a := &app{json: asJSON, stdout: stdout, stderr: stderr}
+	if len(args) == 0 || slices.Contains([]string{"help", "-h", "--help"}, args[0]) {
+		fmt.Fprint(stdout, usage)
+		return exitOK
+	}
+	return a.exitCode(a.run(ctx, args, background))
+}
+
+func (a *app) run(ctx context.Context, args []string, background bool) error {
+	command := args[0]
+	legacy := slices.Contains(legacyCommands, command)
+	if !legacy && command != "list" && command != "job" {
+		return fmt.Errorf("%w: unknown command %q, run 'mbx help' to see the commands", errkind.ErrUsage, command)
+	}
+	if background && slices.Contains(foregroundCommands, command) {
+		return fmt.Errorf("%w: %s cannot run in the background", errkind.ErrUsage, command)
+	}
+
+	var err error
+	if a.cfg, err = config.Load(); err != nil {
+		return err
+	}
+	a.core = core.New(a.cfg, infra.Exec{})
+	a.jobs = jobs.Store{Dir: a.cfg.JobsDir}
+	switch {
+	case background:
+		return a.startJob(args)
+	case command == "list":
+		return a.list(ctx, args[1:])
+	case command == "job":
+		return a.job(ctx, args[1:])
+	case a.json:
+		return a.legacyJSON(ctx, args)
+	default:
+		return execLegacy(a.cfg.Root, args)
+	}
+}
+
+// globalOptions takes the options that work with every command out of args. What
+// follows "--" is left alone.
+func globalOptions(args []string) (rest []string, asJSON, background bool) {
+	for i, arg := range args {
+		switch arg {
+		case "--":
+			return append(rest, args[i:]...), asJSON, background
+		case "--json":
+			asJSON = true
+		case "--background":
+			background = true
+		default:
+			rest = append(rest, arg)
+		}
+	}
+	return rest, asJSON, background
+}
+
+// legacyJSON runs mbx-legacy with its output on stderr, as stdout is for the result.
+func (a *app) legacyJSON(ctx context.Context, args []string) error {
+	if slices.Contains(foregroundCommands, args[0]) {
+		return fmt.Errorf("%w: %s has no JSON output", errkind.ErrUsage, args[0])
+	}
+	cmd := exec.CommandContext(ctx, filepath.Join(a.cfg.Root, "mbx-legacy"), args...)
+	cmd.Stdout, cmd.Stderr = a.stderr, a.stderr
+	// Let it clean up, and wait for that
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("%s failed: %w", args[0], err)
+	}
+	return a.printJSON(map[string]string{"command": args[0], "result": "ok"})
+}
+
+func (a *app) printJSON(value any) error {
+	encoder := json.NewEncoder(a.stdout)
+	encoder.SetIndent("", "  ")
+	encoder.SetEscapeHTML(false)
+	return encoder.Encode(value)
+}
+
+// exitCode reports an error and returns the exit code for it.
+func (a *app) exitCode(err error) int {
+	if err == nil {
+		return exitOK
+	}
+	code, name := exitError, "failed"
+	for _, kind := range errorKinds {
+		if errors.Is(err, kind.err) {
+			code, name = kind.code, kind.name
+			break
+		}
+	}
+	if a.json {
+		a.printJSON(map[string]any{"error": map[string]string{"kind": name, "message": err.Error()}})
+	} else {
+		fmt.Fprintln(a.stderr, "mbx:", err)
+	}
+	return code
 }
