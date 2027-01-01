@@ -17,7 +17,7 @@
 
 set -ex
 
-yum install -y openssh-clients java-11-openjdk libvirt bridge-utils ebtables iptables ethtool net-tools \
-  iproute ipset perl python36-libvirt qemu-img qemu-kvm python3 python3-pip
+yum install -y openssh-clients java-17-openjdk libvirt bridge-utils ebtables iptables ethtool net-tools \
+  iproute ipset perl python3-libvirt qemu-img qemu-kvm python3 python3-pip
 mkdir -p /etc/cloudstack/agent
 echo "host.reserved.mem.mb=$RESERVED_MB" >> /etc/cloudstack/agent/agent.properties

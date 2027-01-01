@@ -161,7 +161,7 @@ func TestDeployDev(t *testing.T) {
 	if env.Slot != 2 || env.Kind != "dev" || len(env.VMs) != 1 {
 		t.Errorf("got %+v", env)
 	}
-	if got := runner.scripts["10.5.0.71"]; !strings.Contains(got, "java-11-openjdk") || strings.Contains(got, "cloudstack-agent\n") {
+	if got := runner.scripts["10.5.0.71"]; !strings.Contains(got, "java-17-openjdk") || strings.Contains(got, "cloudstack-agent\n") {
 		t.Errorf("ran: %s", got)
 	}
 	data, _ := os.ReadFile(core.store.Path(env.Name, "marvin.cfg"))
