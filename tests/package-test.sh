@@ -34,6 +34,7 @@ case "$1 $2" in
   "run -d") echo "$*" | grep -oE '[^ ]+:/output' | sed 's#:/output##' > "$T/staging" ;;
   "run --rm") dir=$(echo "$*" | grep -oE '[^ ]+:/dir' | sed 's#:/dir##'); find "$dir" -mindepth 1 -delete ;;
   "inspect "*) echo 127.0.0.1 ;;
+  "rm -f") [[ "$RESULT" != interrupt ]] || { kill -TERM $PPID; sleep 0.2; } ;; # interrupted again
 esac
 EOF
 cat > "$T/bin/sshpass" <<'EOF'
