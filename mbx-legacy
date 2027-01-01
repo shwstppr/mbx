@@ -271,8 +271,7 @@ package() {
   # TODO: Build all simultaniously
   case "$distro" in
     el7) image_name="ghcr.io/shapeblue/centos7-cloudstack-builder";;
-    el8) image_name="ghcr.io/shapeblue/centos8-cloudstack-builder";;
-    el9) image_name="ghcr.io/shapeblue/rocky9-cloudstack-builder";;
+    el8|el9) image_name="ghcr.io/shapeblue/centos8-cloudstack-builder";;
     debian) image_name="ghcr.io/shapeblue/ubuntu-cloudstack-builder";;
     *) echo "Unknown distro" && exit 1;;
   esac

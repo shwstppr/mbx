@@ -93,6 +93,6 @@ for result in fail empty interrupt; do
 done
 
 run ok el9
-check "el9 uses the EL9 builder" "$(grep -c 'run -d .*rocky9-cloudstack-builder' "$T/calls")" 1
+check "el9 uses the EL8 builder" "$(grep -c 'run -d .*centos8-cloudstack-builder' "$T/calls")" 1
 
 exit $failed

@@ -38,7 +38,7 @@ import (
 var builderImages = map[string]string{
 	"el7":    "ghcr.io/shapeblue/centos7-cloudstack-builder",
 	"el8":    "ghcr.io/shapeblue/centos8-cloudstack-builder",
-	"el9":    "ghcr.io/shapeblue/rocky9-cloudstack-builder",
+	"el9":    "ghcr.io/shapeblue/centos8-cloudstack-builder", // same packaging as el8
 	"debian": "ghcr.io/shapeblue/ubuntu-cloudstack-builder",
 }
 
