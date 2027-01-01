@@ -19,6 +19,7 @@ package infra
 
 import (
 	"context"
+	"slices"
 	"strings"
 )
 
@@ -44,6 +45,49 @@ func (l Libvirt) VMs(ctx context.Context) (map[string]bool, error) {
 		}
 	}
 	return vms, nil
+}
+
+// StartVM starts a VM that is not running.
+func (l Libvirt) StartVM(ctx context.Context, name string) error {
+	return l.virsh(ctx, "start", name)
+}
+
+// StopVM powers off a running VM.
+func (l Libvirt) StopVM(ctx context.Context, name string) error {
+	return l.virsh(ctx, "destroy", name)
+}
+
+// UndefineVM removes a stopped VM, but not its disks.
+func (l Libvirt) UndefineVM(ctx context.Context, name string) error {
+	return l.virsh(ctx, "undefine", name, "--nvram", "--snapshots-metadata")
+}
+
+// RemovePool removes a storage pool, but not its files, if there is one.
+func (l Libvirt) RemovePool(ctx context.Context, name string) error {
+	for _, step := range []struct {
+		action string
+		list   []string
+	}{
+		{"pool-destroy", []string{"pool-list", "--name"}}, // only active pools
+		{"pool-undefine", []string{"pool-list", "--name", "--all"}},
+	} {
+		out, err := l.Runner.Output(ctx, "virsh", append([]string{"-c", l.URI}, step.list...)...)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(strings.Fields(out), name) {
+			continue
+		}
+		if err := l.virsh(ctx, step.action, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (l Libvirt) virsh(ctx context.Context, args ...string) error {
+	_, err := l.Runner.Output(ctx, "virsh", append([]string{"-c", l.URI}, args...)...)
+	return err
 }
 
 // LookupIP returns the IP address of a VM, or "" if it has none yet. It uses getent

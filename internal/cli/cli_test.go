@@ -27,6 +27,9 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/shapeblue/mbx/internal/infra"
 )
 
 func run(t *testing.T, args ...string) (code int, stdout, stderr string, legacy []string) {
@@ -82,7 +85,12 @@ func TestJSONErrors(t *testing.T) {
 		{[]string{"nonsense"}, exitUsage, "usage"},
 		{[]string{"list", "extra"}, exitUsage, "usage"},
 		{[]string{"ssh", "vm"}, exitUsage, "usage"},
-		{[]string{"ssh", "vm", "--background"}, exitUsage, "usage"},
+		{[]string{"--background", "ssh", "vm"}, exitUsage, "usage"},
+		{[]string{"start"}, exitUsage, "usage"},
+		{[]string{"destroy", "nope"}, exitNotFound, "not_found"},
+		{[]string{"package", "extra"}, exitUsage, "usage"},
+		{[]string{"package", "--distro", "el6"}, exitUsage, "usage"},
+		{[]string{"package", "--tag", "../x"}, exitUsage, "usage"},
 		{[]string{"job", "status"}, exitUsage, "usage"},
 		{[]string{"job", "nonsense", "x"}, exitUsage, "usage"},
 		{[]string{"job", "status", "x"}, exitNotFound, "not_found"},
@@ -144,6 +152,32 @@ func TestGlobalOptions(t *testing.T) {
 	}
 }
 
+func TestSSH(t *testing.T) {
+	old := execProgram
+	defer func() { execProgram = old }()
+	var got infra.Command
+	execProgram = func(command infra.Command) error { got = command; return nil }
+	if code, _, errOut, _ := run(t, "ssh", "vm1", "ls", "--json"); code != exitOK {
+		t.Fatalf("got code %d, %s", code, errOut)
+	}
+	if line := strings.Join(got.Args, " "); !strings.HasSuffix(line, " root@vm1 ls --json") || strings.Contains(line, "P@ss") {
+		t.Errorf("got %q", line)
+	}
+}
+
+func TestPackageOptions(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "")
+	t.Setenv("MBX_MAVEN_CACHE_DIR", "")
+	o, err := packageOptions([]string{"--tag", "123", "--flags", "-DskipTests,-T4", "--cache-ttl=1"}, "/nfs")
+	if err != nil || o.PR != "123" || o.MavenFlags != "-DskipTests -T4" || o.CacheTTL != time.Hour ||
+		o.OutputDir != "/nfs/builds" || o.CacheDir != "/nfs/maven-cache" {
+		t.Errorf("got %+v, %v", o, err)
+	}
+	if o, err = packageOptions([]string{"--no-cache", "--tag", "4.22"}, "/nfs"); err != nil || o.CacheDir != "" || o.PR != "" {
+		t.Errorf("got %+v, %v", o, err)
+	}
+}
+
 func TestUnknownCommand(t *testing.T) {
 	code, out, errOut, legacy := run(t, "nonsense")
 	if code != exitUsage || out != "" || !strings.Contains(errOut, `"nonsense"`) || legacy != nil {
@@ -174,7 +208,7 @@ func TestNoCommandIsLost(t *testing.T) {
 		if !strings.Contains(usage, "\n  "+command+" ") {
 			t.Errorf("%s is not in the help", command)
 		}
-		if command == "help" || command == "list" /* ported */ {
+		if command == "help" || commands[command] != nil {
 			continue
 		}
 		if _, _, _, legacy := run(t, command); !reflect.DeepEqual(legacy, []string{command}) {

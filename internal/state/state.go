@@ -30,8 +30,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/shapeblue/mbx/internal/errkind"
 )
 
 // Version is the env.json format written by this mbx.
@@ -79,6 +82,39 @@ func (s Store) List() ([]Env, error) {
 	return envs, nil
 }
 
+// Get returns an environment that List has, by its whole name.
+func (s Store) Get(name string) (Env, error) {
+	names, err := readLines(filepath.Join(s.Dir, indexFile))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return Env{}, err
+	}
+	if !slices.Contains(names, name) {
+		return Env{}, fmt.Errorf("%w: environment %q, run 'mbx list' to see them", errkind.ErrNotFound, name)
+	}
+	return s.Load(name)
+}
+
+// Remove deletes the files of an environment, its VM disks too, and takes it off the list.
+func (s Store) Remove(name string) error {
+	if err := checkName(name); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(filepath.Join(s.Dir, name)); err != nil {
+		return err
+	}
+	index := filepath.Join(s.Dir, indexFile)
+	names, err := readLines(index)
+	if err != nil {
+		return err
+	}
+	names = slices.DeleteFunc(names, func(other string) bool { return other == name })
+	content := ""
+	for _, other := range names {
+		content += other + "\n"
+	}
+	return writeFile(index, []byte(content))
+}
+
 // Load returns one environment.
 func (s Store) Load(name string) (Env, error) {
 	if err := checkName(name); err != nil {
@@ -120,12 +156,16 @@ func WriteJSON(path string, value any) error {
 	if err != nil {
 		return err
 	}
+	return writeFile(path, append(data, '\n'))
+}
+
+func writeFile(path string, data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
+	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
 		return err
 	}

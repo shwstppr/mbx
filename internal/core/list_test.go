@@ -20,6 +20,7 @@ package core
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -27,6 +28,7 @@ import (
 	"testing"
 
 	"github.com/shapeblue/mbx/internal/config"
+	"github.com/shapeblue/mbx/internal/infra"
 )
 
 // fakeRunner answers commands from a table. Commands not in it fail.
@@ -40,6 +42,11 @@ func (f fakeRunner) Output(_ context.Context, name string, args ...string) (stri
 		}
 	}
 	return "", errors.New("failed: " + command)
+}
+
+func (f fakeRunner) Run(ctx context.Context, command infra.Command) error {
+	_, err := f.Output(ctx, command.Name, command.Args...)
+	return err
 }
 
 func newCore(t *testing.T, runner fakeRunner, envs map[string][]string) *Core {
@@ -58,7 +65,8 @@ func newCore(t *testing.T, runner fakeRunner, envs map[string][]string) *Core {
 	if err := os.WriteFile(filepath.Join(dir, "boxes.list"), []byte(index), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return New(&config.Config{BoxesDir: dir, LibvirtURI: "test:///"}, runner)
+	return New(&config.Config{BoxesDir: dir, LibvirtURI: "test:///", NFSDir: t.TempDir()},
+		Options{Runner: runner, Progress: io.Discard})
 }
 
 func TestListKVM(t *testing.T) {

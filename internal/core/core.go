@@ -20,6 +20,10 @@
 package core
 
 import (
+	"context"
+	"fmt"
+	"io"
+
 	"github.com/shapeblue/mbx/internal/config"
 	"github.com/shapeblue/mbx/internal/infra"
 	"github.com/shapeblue/mbx/internal/state"
@@ -27,16 +31,45 @@ import (
 
 // Core runs operations on an mbx installation.
 type Core struct {
+	root    string
+	nfsDir  string
 	store   state.Store
 	libvirt infra.Libvirt
 	runner  infra.Runner
+	// progress gets messages and the output of long-running programs
+	progress io.Writer
+	// prompts tells whether sudo may ask for a password
+	prompts bool
+}
+
+// Options change how a Core works.
+type Options struct {
+	Runner   infra.Runner
+	Progress io.Writer
+	Prompts  bool
 }
 
 // New returns a Core for an installation.
-func New(cfg *config.Config, runner infra.Runner) *Core {
+func New(cfg *config.Config, options Options) *Core {
 	return &Core{
-		store:   state.Store{Dir: cfg.BoxesDir},
-		libvirt: infra.Libvirt{Runner: runner, URI: cfg.LibvirtURI},
-		runner:  runner,
+		root:     cfg.Root,
+		nfsDir:   cfg.NFSDir,
+		store:    state.Store{Dir: cfg.BoxesDir},
+		libvirt:  infra.Libvirt{Runner: options.Runner, URI: cfg.LibvirtURI},
+		runner:   options.Runner,
+		progress: options.Progress,
+		prompts:  options.Prompts,
 	}
+}
+
+func (c *Core) logf(format string, args ...any) {
+	fmt.Fprintf(c.progress, format+"\n", args...)
+}
+
+func (c *Core) sudo(ctx context.Context, args ...string) error {
+	if !c.prompts {
+		args = append([]string{"-n"}, args...)
+	}
+	_, err := c.runner.Output(ctx, "sudo", args...)
+	return err
 }

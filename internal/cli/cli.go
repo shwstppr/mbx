@@ -90,9 +90,18 @@ current state, 130 interrupted
 `
 
 // legacyCommands are not ported to Go yet, so mbx-legacy runs them.
-var legacyCommands = []string{
-	"init", "package", "deploy", "launch", "test", "dev", "agentscp", "upgrade",
-	"ssh", "start", "stop", "destroy",
+var legacyCommands = []string{"init", "deploy", "launch", "test", "dev", "agentscp", "upgrade"}
+
+// commands are the ones in Go.
+var commands = map[string]func(a *app, ctx context.Context, args []string) error{
+	"list":    (*app).list,
+	"package": (*app).packageCommand,
+	"start":   (*app).start,
+	"stop":    (*app).stop,
+	"destroy": (*app).destroy,
+	"ssh":     (*app).ssh,
+	"ip":      (*app).ip,
+	"job":     (*app).job,
 }
 
 // foregroundCommands make no sense as a background job or with a JSON result.
@@ -128,7 +137,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 func (a *app) run(ctx context.Context, args []string, background bool) error {
 	command := args[0]
 	legacy := slices.Contains(legacyCommands, command)
-	if !legacy && command != "list" && command != "ip" && command != "job" {
+	run, ported := commands[command]
+	if !legacy && !ported {
 		return fmt.Errorf("%w: unknown command %q, run 'mbx help' to see the commands", errkind.ErrUsage, command)
 	}
 	if background && slices.Contains(foregroundCommands, command) {
@@ -139,17 +149,13 @@ func (a *app) run(ctx context.Context, args []string, background bool) error {
 	if a.cfg, err = config.Load(); err != nil {
 		return err
 	}
-	a.core = core.New(a.cfg, infra.Exec{})
+	a.core = core.New(a.cfg, core.Options{Runner: infra.Exec{}, Progress: a.progress(), Prompts: !a.json})
 	a.jobs = jobs.Store{Dir: a.cfg.JobsDir}
 	switch {
 	case background:
 		return a.startJob(args)
-	case command == "list":
-		return a.list(ctx, args[1:])
-	case command == "ip":
-		return a.ip(ctx, args[1:])
-	case command == "job":
-		return a.job(ctx, args[1:])
+	case ported:
+		return run(a, ctx, args[1:])
 	case a.json:
 		return a.legacyJSON(ctx, args)
 	default:
@@ -157,13 +163,22 @@ func (a *app) run(ctx context.Context, args []string, background bool) error {
 	}
 }
 
+// progress is where messages go that are not the result.
+func (a *app) progress() io.Writer {
+	if a.json {
+		return a.stderr
+	}
+	return a.stdout
+}
+
 // globalOptions takes the options that work with every command out of args. What
-// follows "--" is left alone.
+// follows "--" is left alone, and the arguments of ssh, as they are for the VM.
 func globalOptions(args []string) (rest []string, asJSON, background bool) {
 	for i, arg := range args {
-		switch arg {
-		case "--":
+		if arg == "--" || (arg == "ssh" && len(rest) == 0) {
 			return append(rest, args[i:]...), asJSON, background
+		}
+		switch arg {
 		case "--json":
 			asJSON = true
 		case "--background":

@@ -289,10 +289,11 @@ Settings can be changed in `~/.config/mbx/config.toml`, or the file named in
 
     boxes_dir = "/export/monkeybox/boxes"
     jobs_dir = "/export/monkeybox/jobs"
+    nfs_dir = "/export/testing"
     libvirt_uri = "qemu:///system"
 
-`mbx-legacy` does not read this file. Until all commands are rewritten, change
-`boxes_dir` only if `mbx-legacy` uses the same directory.
+`mbx-legacy` does not read this file. Until all commands are rewritten, keep
+`boxes_dir` and `nfs_dir` as they are if you use those commands.
 
 ### IP addresses for your own servers
 
@@ -338,6 +339,7 @@ To work on `mbx` itself, run its tests with:
 
     go test ./...
     for t in tests/*-test.sh; do bash $t; done
+    bash tests/package-test.sh $PWD/mbx
 
 ## Using `mbx`
 

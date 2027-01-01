@@ -121,12 +121,16 @@ func (d *testDriver) Output(ctx context.Context, name string, args ...string) (s
 	return string(out), err
 }
 
+func (d *testDriver) Run(context.Context, infra.Command) error {
+	return errors.New("not in this test")
+}
+
 func TestReserveIPUpdatesLibvirt(t *testing.T) {
 	if _, err := exec.LookPath("virsh"); err != nil {
 		t.Skip("virsh is not installed")
 	}
 	driver := &testDriver{t: t, xml: "../../monkeynet.xml"}
-	core := New(&config.Config{BoxesDir: t.TempDir(), LibvirtURI: "test:///default"}, driver)
+	core := New(&config.Config{BoxesDir: t.TempDir(), LibvirtURI: "test:///default"}, Options{Runner: driver})
 	if _, err := core.ReserveIP(context.Background(), "veeam", "", "52:54:00:AA:00:01"); err != nil {
 		t.Fatal(err, driver.seen)
 	}

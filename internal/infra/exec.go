@@ -22,26 +22,40 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
+	"time"
 )
 
-// Runner runs a program and returns its output. Tests replace it.
-type Runner interface {
-	Output(ctx context.Context, name string, args ...string) (string, error)
+// Command is a program to run with its output going somewhere.
+type Command struct {
+	Name   string
+	Args   []string
+	Env    []string // added to the environment
+	Stdin  io.Reader
+	Output io.Writer // stdout and stderr
+	// Protected keeps Ctrl-C in the terminal from reaching it, for cleaning up.
+	Protected bool
 }
 
-// Exec is the Runner that really runs programs. Env is added to the environment.
-type Exec struct {
-	Env []string
+// Runner runs programs. Tests replace it.
+type Runner interface {
+	// Output returns what the program writes to stdout.
+	Output(ctx context.Context, name string, args ...string) (string, error)
+	Run(ctx context.Context, command Command) error
 }
+
+// Exec is the Runner that really runs programs.
+type Exec struct{}
 
 // Output implements Runner. The error holds what the program wrote to stderr.
-func (e Exec) Output(ctx context.Context, name string, args ...string) (string, error) {
+func (Exec) Output(ctx context.Context, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	// Output is parsed, so it must not be translated
-	cmd.Env = append(append(os.Environ(), "LC_ALL=C"), e.Env...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
@@ -54,4 +68,21 @@ func (e Exec) Output(ctx context.Context, name string, args ...string) (string, 
 		return "", fmt.Errorf("%s: %w", name, err)
 	}
 	return stdout.String(), nil
+}
+
+// Run implements Runner.
+func (Exec) Run(ctx context.Context, command Command) error {
+	cmd := exec.CommandContext(ctx, command.Name, command.Args...)
+	cmd.Env = command.Environ()
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = command.Stdin, command.Output, command.Output
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: command.Protected}
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 10 * time.Second
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return fmt.Errorf("%s: %w", command.Name, err)
+	}
+	return nil
 }

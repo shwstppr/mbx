@@ -16,12 +16,12 @@
 # specific language governing permissions and limitations
 # under the License.
 
-# Runs 'mbx package' with docker and ssh replaced by stubs, to check what happens
+# Runs the package command of mbx-legacy, or of the mbx given as argument, with docker and ssh replaced by stubs, to check what happens
 # to the packages, containers and token when a build works, fails or is interrupted.
 
 set -u
 cd "$(dirname "$0")/.." || exit 1
-MBX=$PWD/mbx-legacy
+MBX=${1:-$PWD/mbx-legacy}
 T=$(mktemp -d)
 [[ -n "${KEEP:-}" ]] || trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/tmp"
