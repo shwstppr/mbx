@@ -18,6 +18,10 @@
 
 set -e
 
+# Read now, as the git clean below removes it
+source "$(dirname "$0")/build-version.sh"
+BUILD_TIME="${BUILD_TIME:-$(date -u +%Y%m%d%H%M%S)}"
+
 # Cleanup function on failure
 cleanup_on_failure() {
     local exit_code=$?
@@ -104,7 +108,8 @@ run_git fetch origin --depth=1 --progress
 
 if [[ "${PR_ID}" != "" ]]; then
   # Find base branch
-  BASE=$(curl "${curl_auth_args[@]}" https://api.github.com/repos/$GIT_REPO/pulls/$PR_ID | jq -r '.base.ref')
+  # and the PR's own commit to identify the build, as the PR is merged locally below
+  read -r BASE COMMIT <<< "$(curl "${curl_auth_args[@]}" https://api.github.com/repos/$GIT_REPO/pulls/$PR_ID | jq -r '"\(.base.ref) \(.head.sha)"')"
   run_git checkout ${BASE}
 else
   # For regular branches/tags
@@ -126,6 +131,7 @@ else
       # Try to fetch as commit SHA
     run_git checkout "$ACS_BRANCH"
   fi
+  COMMIT=$(git rev-parse HEAD)
 fi
 
 # Add github remote
@@ -164,13 +170,10 @@ java -version
 javac -version
 mvn -version
 
-if [[ "${PR_ID}" != "" ]]; then
-  export MINOR=shapeblue${PR_ID}
-else
-  export MINOR=1
-fi
+BUILD_RELEASE=$(build_release "$BUILD_TIME" "$ACS_BRANCH" "$PR_ID" "$COMMIT")
 
 export VERSION=$(grep '<version>' pom.xml | head -2 | tail -1 | cut -d'>' -f2 |cut -d'<' -f1)
+echo "Package version: $VERSION, build: $BUILD_RELEASE"
 export BASE_VERSION=$(echo $VERSION | awk -F . '{print $1"."$2}')
 export ACS_BUILD_OPTS="-Dnoredist -Dnonoss"
 export MAVEN_OPTS="-Xmx4096m -XX:MaxPermSize=800m"
@@ -197,7 +200,8 @@ if [[ $DISTRO == "debian" ]]; then
   rm -frv ../cloudstack*.dsc
   rm -frv ../cloudstack*.changes
 
-  echo "cloudstack (${VERSION}) unstable; urgency=low" > $ROOT/newchangelog
+  PACKAGE_VERSION="${VERSION}+${BUILD_RELEASE}"
+  echo "cloudstack (${PACKAGE_VERSION}) unstable; urgency=low" > $ROOT/newchangelog
   echo "" >> $ROOT/newchangelog
   echo "  * Update the version to ${PACKAGE_VERSION}" >> $ROOT/newchangelog
   echo "" >> $ROOT/newchangelog
@@ -217,15 +221,15 @@ if [[ $DISTRO == "debian" ]]; then
 else
   # Centos stuff
   cd $ROOT/packaging
-  sed -i "s/DEFREL=.*$/DEFREL='-D_rel ${MINOR}'/g" package.sh
+  sed -i "s/DEFREL=.*$/DEFREL='-D_rel ${BUILD_RELEASE}'/g" package.sh
 
   case $DISTRO in
     el7)
-      bash -x package.sh -p noredist -o rhel7 -d centos7 --release $MINOR
+      bash -x package.sh -p noredist -o rhel7 -d centos7 --release $BUILD_RELEASE
       ;;
     el8|el9)
       ln -sf /usr/bin/python2 /usr/bin/python
-      bash -x package.sh -p noredist -o rhel8 -d centos8 --release $MINOR
+      bash -x package.sh -p noredist -o rhel8 -d centos8 --release $BUILD_RELEASE
       ;;
   esac
 

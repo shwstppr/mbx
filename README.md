@@ -322,6 +322,16 @@ everything again pass `--refresh-cache`, or use `--no-cache` to build without it
 
     mbx package --tag 4.20 --refresh-cache
 
+Every build gets its own version made of the UTC build time, the branch or PR and
+the commit, so a newer build of the same branch installs as an upgrade:
+
+    cloudstack-management-4.22.1.1-20270101093000.4.22.gabc12345.noarch.rpm
+    cloudstack-management-4.22.1.1-20270101093000.pr123.gabc12345.noarch.rpm
+    cloudstack-management_4.22.1.1+20270101093000.4.22.gabc12345_all.deb
+
+Note: CloudStack upgrades its database only when the CloudStack version changes.
+Schema changes in a rebuild of the same version are not applied by an upgrade.
+
 2. To deploy an environment, run:
 
     mbx deploy <name of env, default: mbxe> <mgmt server template, default: mbxt-kvm-el8> <hypervisor template, default: mbxt-kvm-el8> <repo, default: http://packages.shapeblue.com/cloudstack/upstream/el8/4.22>
