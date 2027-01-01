@@ -181,6 +181,10 @@ func TestDeployAllInOne(t *testing.T) {
 	if len(env.VMs) != 1 || len(env.With(state.Management)) != 1 || len(env.With(state.Host)) != 1 {
 		t.Errorf("got %+v", env)
 	}
+	if all := strings.Join(runner.commands, "\n"); !strings.Contains(all, "setmaxmem "+env.VMs[0].Name+" 12G") ||
+		!strings.Contains(all, "setmem "+env.VMs[0].Name+" 12G") {
+		t.Errorf("the VM does not get its memory:\n%s", all)
+	}
 	got := runner.scripts["10.5.0.71"]
 	position := 0
 	for _, want := range []string{"cloudstack-setup-management", "nfs-server", "yum install -y cloudstack-agent"} {

@@ -54,7 +54,11 @@ func (l Libvirt) CloneVM(ctx context.Context, original, name, disk, memory strin
 	if err != nil {
 		return err
 	}
-	return l.virsh(ctx, "setmaxmem", name, memory, "--config")
+	if err := l.virsh(ctx, "setmaxmem", name, memory, "--config"); err != nil {
+		return err
+	}
+	// Without this the VM gets no more than its template has
+	return l.virsh(ctx, "setmem", name, memory, "--config")
 }
 
 // StartVM starts a VM that is not running.
