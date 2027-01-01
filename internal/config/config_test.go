@@ -1,0 +1,82 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func load(t *testing.T, content string) (*Config, error) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MBX_CONFIG", path)
+	t.Setenv("MBX_ROOT", "/opt/mbx")
+	return Load()
+}
+
+func TestDefaults(t *testing.T) {
+	cfg, err := load(t, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Config{Root: "/opt/mbx", BoxesDir: "/opt/mbx/boxes", LibvirtURI: "qemu:///system"}
+	if *cfg != want {
+		t.Errorf("got %+v, want %+v", *cfg, want)
+	}
+}
+
+func TestFileOverridesDefaults(t *testing.T) {
+	cfg, err := load(t, `boxes_dir = "/data/boxes"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BoxesDir != "/data/boxes" || cfg.LibvirtURI != "qemu:///system" {
+		t.Errorf("got %+v", *cfg)
+	}
+}
+
+func TestBadFiles(t *testing.T) {
+	for content, want := range map[string]string{
+		`box_dir = "/data"`:   `unknown setting "box_dir"`,
+		`boxes_dir = "boxes"`: "absolute path",
+		`boxes_dir = `:        "reading config file",
+	} {
+		if _, err := load(t, content); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got error %v, want %q", content, err, want)
+		}
+	}
+}
+
+func TestMissingFile(t *testing.T) {
+	t.Setenv("MBX_ROOT", "/opt/mbx")
+	t.Setenv("MBX_CONFIG", "/does/not/exist")
+	if _, err := Load(); err == nil {
+		t.Error("a file named in MBX_CONFIG must exist")
+	}
+	os.Unsetenv("MBX_CONFIG")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if _, err := Load(); err != nil {
+		t.Errorf("the default file is optional: %v", err)
+	}
+}

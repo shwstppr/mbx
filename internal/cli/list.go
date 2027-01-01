@@ -1,0 +1,55 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/shapeblue/mbx/internal/core"
+)
+
+func list(ctx context.Context, c *core.Core, stdout io.Writer) error {
+	listing, err := c.List(ctx)
+	if err != nil {
+		return err
+	}
+	if len(listing.Envs) == 0 {
+		fmt.Fprint(stdout, "No mbx environments found\n\n")
+	}
+	for _, env := range listing.Envs {
+		fmt.Fprintf(stdout, "Name: %s\n", env.Name)
+		table := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+		for _, vm := range env.VMs {
+			row := strings.Join([]string{vm.Name, vm.State, vm.IP, vm.URL}, "\t")
+			fmt.Fprintln(table, strings.TrimRight(row, "\t"))
+		}
+		if err := table.Flush(); err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout)
+	}
+	fmt.Fprintln(stdout, "Following mbx templates are available:")
+	for _, name := range listing.Templates {
+		fmt.Fprintln(stdout, name)
+	}
+	return nil
+}

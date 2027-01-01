@@ -278,6 +278,26 @@ NAT-enabled virtual network in 172.20.0.0/16.
 
     Your workstation/host IP address is `172.20.0.1`.
 
+### Go and the config file
+
+`mbx` is being rewritten in Go, one command at a time. Install Go 1.23 or newer and
+`mbx` builds itself when its sources change. Commands that are not rewritten yet are
+passed on to `mbx-legacy`, the old script, which is also used when Go is missing.
+
+Settings can be changed in `~/.config/mbx/config.toml`, or the file named in
+`MBX_CONFIG`. These are the defaults, for a checkout in `/export/monkeybox`:
+
+    boxes_dir = "/export/monkeybox/boxes"
+    libvirt_uri = "qemu:///system"
+
+`mbx-legacy` does not read this file. Until all commands are rewritten, change
+`boxes_dir` only if `mbx-legacy` uses the same directory.
+
+To work on `mbx` itself, run its tests with:
+
+    go test ./...
+    for t in tests/*-test.sh; do bash $t; done
+
 ## Using `mbx`
 
 Video: https://shapeblue-engineering-videos.s3.eu-west-1.amazonaws.com/mbx/mbx-usage-demo.mp4

@@ -21,7 +21,7 @@
 
 set -u
 cd "$(dirname "$0")/.." || exit 1
-MBX=$PWD/mbx
+MBX=$PWD/mbx-legacy
 T=$(mktemp -d)
 [[ -n "${KEEP:-}" ]] || trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/tmp"
