@@ -41,7 +41,7 @@ Options:
   --repo <repo>            GitHub repo (default: apache/cloudstack)
   --tag <tag>              branch, tag, SHA or PR number (default: main)
   --pr <number>            PR number
-  --distro <distro>        el7, el8, el9 or debian (default: el8)
+  --distro <distro>        el7, el8, el9, el10 or debian (default: el8)
   --output-dir <dir>       packages go to <dir>/<tag>/<distro> or <dir>/pr/<number>/<distro>
                            (default: the builds directory in nfs_dir)
   --flags <flags>          Maven flags, separated by commas, such as -DskipTests,-T4

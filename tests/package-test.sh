@@ -92,7 +92,9 @@ for result in fail empty interrupt; do
   check "$result: nothing is left behind" "$leftovers" 0
 done
 
-run ok el9
-check "el9 uses the EL8 builder" "$(grep -c 'run -d .*centos8-cloudstack-builder' "$T/calls")" 1
+for distro in el9 el10; do
+  run ok $distro
+  check "$distro uses the EL8 builder" "$(grep -c 'run -d .*centos8-cloudstack-builder' "$T/calls")" 1
+done
 
 exit $failed

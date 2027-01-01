@@ -186,7 +186,7 @@ else
     el7)
       bash -x package.sh -p noredist -o rhel7 -d centos7 --release $BUILD_RELEASE
       ;;
-    el8|el9)  # CloudStack's el9 packaging is a link to el8
+    el8|el9|el10)  # CloudStack's el9 and el10 packaging are links to el8
       ln -sf /usr/bin/python2 /usr/bin/python
       bash -x package.sh -p noredist -o rhel8 -d centos8 --release $BUILD_RELEASE
       ;;

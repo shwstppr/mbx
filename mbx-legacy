@@ -129,7 +129,7 @@ package() {
         echo "Options:"
         echo "  --repo <repo>          Git repository (default: apache/cloudstack)"
         echo "  --tag <tag>            Tag/branch/SHA or PR number (default: main)"
-        echo "  --distro <distro>      Distribution: el7/el8/el9/debian (default: el8)"
+        echo "  --distro <distro>      Distribution: el7/el8/el9/el10/debian (default: el8)"
         echo "  --output-dir <dir>     Output directory (default: /export/testing/builds)"
         echo "  --flags <flags>        Comma-separated Maven build flags (e.g., '-DskipTests,-T4')"
         echo "  --github-token <token> GitHub token for private repos/tags (default: GITHUB_TOKEN env var)"
@@ -271,7 +271,7 @@ package() {
   # TODO: Build all simultaniously
   case "$distro" in
     el7) image_name="ghcr.io/shapeblue/centos7-cloudstack-builder";;
-    el8|el9) image_name="ghcr.io/shapeblue/centos8-cloudstack-builder";;
+    el8|el9|el10) image_name="ghcr.io/shapeblue/centos8-cloudstack-builder";;
     debian) image_name="ghcr.io/shapeblue/ubuntu-cloudstack-builder";;
     *) echo "Unknown distro" && exit 1;;
   esac
