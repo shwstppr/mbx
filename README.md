@@ -302,6 +302,7 @@ on `monkeynet`. Reserve an address for them in 172.20.0.2-49, which `mbx` never 
 
     mbx ip reserve minio                          # prints the address to set in the VM
     mbx ip reserve veeam --mac 52:54:00:12:34:56  # the VM gets it with DHCP
+    mbx ip reserve veeam --mac 52:54:00:65:43:21  # a new VM gets the same address
     mbx ip list
     mbx ip release minio
 

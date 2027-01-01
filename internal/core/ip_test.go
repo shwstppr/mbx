@@ -20,7 +20,9 @@ package core
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -152,7 +154,120 @@ func TestReserveIPUpdatesLibvirt(t *testing.T) {
 		t.Fatal(err, driver.seen)
 	}
 	want := "<host mac='52:54:00:aa:00:01' name='veeam' ip='172.20.0.2'/>"
-	if !strings.Contains(driver.seen[len(driver.seen)-1], want) {
-		t.Errorf("%s is not in the network:\n%s", want, driver.seen[len(driver.seen)-1])
+	if !strings.Contains(strings.Join(driver.seen, ""), want) {
+		t.Errorf("%s is not in the network:\n%s", want, driver.seen)
+	}
+}
+
+// dhcpServer is a network that remembers its DHCP hosts.
+type dhcpServer struct {
+	fakeRunner
+	hosts  []string
+	fail   string
+	leases string
+}
+
+func (d *dhcpServer) Output(ctx context.Context, name string, args ...string) (string, error) {
+	command := strings.Join(append([]string{name}, args...), " ")
+	switch {
+	case strings.Contains(command, "net-dumpxml"):
+		return "<network><ip address='172.20.0.1' netmask='255.255.0.0'><dhcp>" + strings.Join(d.hosts, "") + "</dhcp></ip></network>", nil
+	case strings.Contains(command, "net-list"):
+		return "monkeynet\n", nil
+	case strings.Contains(command, "net-dhcp-leases"):
+		return d.leases, nil
+	case strings.Contains(command, "net-update"):
+		action, host := args[4], args[6]
+		if d.fail != "" && action == "add-last" && strings.Contains(host, d.fail) {
+			return "", errors.New("virsh failed")
+		}
+		i := slices.Index(d.hosts, host)
+		if action == "delete" {
+			if i < 0 {
+				return "", errors.New("no such host")
+			}
+			d.hosts = slices.Delete(d.hosts, i, i+1)
+		} else {
+			d.hosts = append(d.hosts, host)
+		}
+		return "", nil
+	}
+	return d.fakeRunner.Output(ctx, name, args...)
+}
+
+func TestReserveIPAgain(t *testing.T) {
+	ctx := context.Background()
+	const mac1, mac2, mac3 = "52:54:00:00:00:01", "52:54:00:00:00:02", "52:54:00:00:00:03"
+	network := &dhcpServer{}
+	core := newCore(t, nil, nil)
+	core.runner, core.libvirt.Runner = network, network
+	first, err := core.ReserveIP(ctx, "veeam", "", mac1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := core.ReserveIP(ctx, "minio", "", mac3); err != nil {
+		t.Fatal(err)
+	}
+
+	network.leases = " 2027-01-01 23:47:58 " + mac1 + " ipv4 172.20.0.2/16 veeam 01:" + mac1 + "\n"
+	released := []string{}
+	core.releaseLease = func(server netip.Addr, lease infra.Lease) error {
+		released = append(released, server.String()+" "+lease.IP.String()+" "+lease.MAC)
+		return nil
+	}
+	network.fakeRunner = fakeRunner{"ping -c 1 -W 1 172.20.0.2": ""}
+	if _, err := core.ReserveIP(ctx, "veeam", "", mac2); !errors.Is(err, errkind.ErrConflict) {
+		t.Errorf("while the old VM runs: got %v", err)
+	}
+	network.fakeRunner = nil
+	for _, mac := range []string{mac1, mac2} {
+		got, err := core.ReserveIP(ctx, "veeam", "", mac)
+		if err != nil || got.IP != first.IP || got.MAC != mac {
+			t.Errorf("with %s: got %+v, %v", mac, got, err)
+		}
+		if all := strings.Join(network.hosts, ""); len(network.hosts) != 2 || !strings.Contains(all, mac) {
+			t.Errorf("with %s the DHCP server has %s", mac, all)
+		}
+	}
+	if want := []string{"172.20.0.1 172.20.0.2 " + mac1}; !slices.Equal(released, want) {
+		t.Errorf("released the leases %q, want %q", released, want)
+	}
+	if _, err := core.ReserveIP(ctx, "veeam", "", mac3); !errors.Is(err, errkind.ErrConflict) {
+		t.Errorf("with the MAC of another server: got %v", err)
+	}
+	if _, err := core.ReserveIP(ctx, "veeam", "172.20.0.9", mac1); !errors.Is(err, errkind.ErrConflict) {
+		t.Errorf("with another address: got %v", err)
+	}
+
+	// A failure leaves the old one
+	network.fail = mac1
+	if _, err := core.ReserveIP(ctx, "veeam", "", mac1); err == nil {
+		t.Error("expected an error")
+	}
+	if all := strings.Join(network.hosts, ""); len(network.hosts) != 2 || !strings.Contains(all, mac2) {
+		t.Errorf("after a failure the DHCP server has %s", all)
+	}
+	network.fail = ""
+
+	// The network was made again
+	if _, err := core.ReserveIP(ctx, "nodhcp", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	want := slices.Clone(network.hosts)
+	network.hosts = nil
+	for range 2 {
+		if err := core.RestoreReservations(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	slices.Sort(want)
+	slices.Sort(network.hosts)
+	if !slices.Equal(network.hosts, want) {
+		t.Errorf("restored %q, want %q", network.hosts, want)
+	}
+
+	network.hosts = nil
+	if _, err := core.ReleaseIP(ctx, "veeam"); err != nil {
+		t.Errorf("releasing one that DHCP does not have: %v", err)
 	}
 }

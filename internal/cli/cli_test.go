@@ -242,3 +242,15 @@ func TestNoCommandIsLost(t *testing.T) {
 		}
 	}
 }
+
+func TestInit(t *testing.T) {
+	installation(t, `echo "legacy $*"`)
+	code, result, stderr := call(t, "init")
+	if code != exitOK || result["result"] != "ok" || !strings.Contains(stderr, "legacy init") {
+		t.Errorf("got code %d, %v, stderr %q", code, result, stderr)
+	}
+	installation(t, "exit 3")
+	if code, result, _ := call(t, "init"); code == exitOK || result["error"] == nil {
+		t.Errorf("after a failure: got code %d, %v", code, result)
+	}
+}

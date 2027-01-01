@@ -57,6 +57,23 @@ func (l Libvirt) AddDHCPHost(ctx context.Context, name, mac string, ip netip.Add
 	return l.updateDHCPHost(ctx, "add-last", name, mac, ip)
 }
 
+// HasDHCPHost returns whether the DHCP server gives ip to the VM with mac.
+func (l Libvirt) HasDHCPHost(ctx context.Context, mac string, ip netip.Addr) (bool, error) {
+	out, err := l.Runner.Output(ctx, "virsh", "-c", l.URI, "net-dumpxml", Network)
+	if err != nil {
+		return false, err
+	}
+	var network struct {
+		Hosts []dhcpHost `xml:"ip>dhcp>host"`
+	}
+	if err := xml.Unmarshal([]byte(out), &network); err != nil {
+		return false, fmt.Errorf("reading network %s: %w", Network, err)
+	}
+	return slices.ContainsFunc(network.Hosts, func(h dhcpHost) bool {
+		return strings.EqualFold(h.MAC, mac) && h.IP == ip.String()
+	}), nil
+}
+
 // RemoveDHCPHost undoes AddDHCPHost.
 func (l Libvirt) RemoveDHCPHost(ctx context.Context, name, mac string, ip netip.Addr) error {
 	return l.updateDHCPHost(ctx, "delete", name, mac, ip)

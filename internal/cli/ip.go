@@ -40,6 +40,7 @@ Commands:
 
 Without --ip the first free address is used. Set the address in the VM itself, or pass
 its MAC address with --mac to have the DHCP server give it the address and name.
+Reserve the same name again with another --mac when the VM is made again.
 `
 
 func (a *app) ip(ctx context.Context, args []string) error {

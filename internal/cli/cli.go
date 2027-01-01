@@ -90,10 +90,11 @@ current state, 130 interrupted
 `
 
 // legacyCommands are not ported to Go yet, so mbx-legacy runs them.
-var legacyCommands = []string{"init", "test", "agentscp", "upgrade"}
+var legacyCommands = []string{"test", "agentscp", "upgrade"}
 
 // commands are the ones in Go.
 var commands = map[string]func(a *app, ctx context.Context, args []string) error{
+	"init":    (*app).init,
 	"list":    (*app).list,
 	"deploy":  (*app).deploy,
 	"dev":     (*app).dev,
@@ -198,13 +199,39 @@ func (a *app) legacy(ctx context.Context, args []string) error {
 	return execLegacy(a.cfg.Root, args)
 }
 
+// init runs the old script for everything but the reservations.
+func (a *app) init(ctx context.Context, args []string) error {
+	out := a.stdout
+	if a.json {
+		out = a.stderr
+	}
+	if err := a.runLegacy(ctx, append([]string{"init"}, args...), out); err != nil {
+		return err
+	}
+	if err := a.core.RestoreReservations(ctx); err != nil {
+		return err
+	}
+	if a.json {
+		return a.printJSON(map[string]string{"command": "init", "result": "ok"})
+	}
+	return nil
+}
+
 // legacyJSON runs mbx-legacy with its output on stderr, as stdout is for the result.
 func (a *app) legacyJSON(ctx context.Context, args []string) error {
 	if slices.Contains(foregroundCommands, args[0]) {
 		return fmt.Errorf("%w: %s has no JSON output", errkind.ErrUsage, args[0])
 	}
+	if err := a.runLegacy(ctx, args, a.stderr); err != nil {
+		return err
+	}
+	return a.printJSON(map[string]string{"command": args[0], "result": "ok"})
+}
+
+// runLegacy runs mbx-legacy and waits for it.
+func (a *app) runLegacy(ctx context.Context, args []string, stdout io.Writer) error {
 	cmd := exec.CommandContext(ctx, filepath.Join(a.cfg.Root, "mbx-legacy"), args...)
-	cmd.Stdout, cmd.Stderr = a.stderr, a.stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, a.stderr
 	// Let it clean up, and wait for that
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	if err := cmd.Run(); err != nil {
@@ -213,7 +240,7 @@ func (a *app) legacyJSON(ctx context.Context, args []string) error {
 		}
 		return fmt.Errorf("%s failed: %w", args[0], err)
 	}
-	return a.printJSON(map[string]string{"command": args[0], "result": "ok"})
+	return nil
 }
 
 func (a *app) printJSON(value any) error {

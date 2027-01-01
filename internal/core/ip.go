@@ -19,11 +19,13 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/shapeblue/mbx/internal/errkind"
 	"github.com/shapeblue/mbx/internal/infra"
@@ -46,7 +48,8 @@ func (c *Core) reservable(ctx context.Context) (first, last netip.Addr, err erro
 var hostName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // ReserveIP reserves an address for a server that is not managed by mbx. Without ip
-// it picks a free one. With mac, DHCP gives the address to the VM with that MAC.
+// it picks a free one. With mac, DHCP gives the address to the VM with that MAC. A name
+// that has an address keeps it when it is reserved again with a mac, for a new VM.
 func (c *Core) ReserveIP(ctx context.Context, name, ip, mac string) (state.Reservation, error) {
 	reservation := state.Reservation{Name: name}
 	if !hostName.MatchString(name) {
@@ -72,6 +75,11 @@ func (c *Core) ReserveIP(ctx context.Context, name, ip, mac string) (state.Reser
 	}
 
 	err = c.store.UpdateReservations(func(all []state.Reservation) ([]state.Reservation, error) {
+		existing := slices.IndexFunc(all, func(r state.Reservation) bool { return r.Name == name })
+		if existing >= 0 && mac != "" && (ip == "" || all[existing].IP == reservation.IP) {
+			reservation.IP = all[existing].IP
+			return c.changeMAC(ctx, all, existing, reservation.MAC)
+		}
 		for _, other := range all {
 			if other.Name == name || other.IP == reservation.IP || (mac != "" && other.MAC == reservation.MAC) {
 				return nil, fmt.Errorf("%w: %s is already reserved for %s", errkind.ErrConflict, other.IP, other.Name)
@@ -89,7 +97,7 @@ func (c *Core) ReserveIP(ctx context.Context, name, ip, mac string) (state.Reser
 			return nil, err
 		}
 		if mac != "" {
-			if err := c.libvirt.AddDHCPHost(ctx, name, reservation.MAC, reservation.IP); err != nil {
+			if err := c.addDHCP(ctx, reservation); err != nil {
 				return nil, err
 			}
 		}
@@ -98,6 +106,99 @@ func (c *Core) ReserveIP(ctx context.Context, name, ip, mac string) (state.Reser
 		return all, nil
 	})
 	return reservation, err
+}
+
+func (c *Core) changeMAC(ctx context.Context, all []state.Reservation, i int, mac string) ([]state.Reservation, error) {
+	old := all[i]
+	for j, other := range all {
+		if j != i && other.MAC == mac {
+			return nil, fmt.Errorf("%w: %s is already reserved for %s", errkind.ErrConflict, other.IP, other.Name)
+		}
+	}
+	if old.MAC == mac {
+		return all, c.addDHCP(ctx, old)
+	}
+	if infra.Answers(ctx, c.runner, old.IP) {
+		return nil, fmt.Errorf("%w: something still uses %s, shut it down first", errkind.ErrConflict, old.IP)
+	}
+	if old.MAC != "" {
+		has, err := c.libvirt.HasDHCPHost(ctx, old.MAC, old.IP)
+		if err != nil {
+			return nil, err
+		}
+		if has {
+			if err := c.libvirt.RemoveDHCPHost(ctx, old.Name, old.MAC, old.IP); err != nil {
+				return nil, fmt.Errorf("removing the old MAC address from DHCP: %w", err)
+			}
+		}
+	}
+	all[i].MAC = mac
+	if err := c.addDHCP(ctx, all[i]); err != nil {
+		if old.MAC != "" {
+			// As nothing is saved, the old one must work again
+			err = errors.Join(err, c.addDHCP(context.WithoutCancel(ctx), old))
+		}
+		return nil, err
+	}
+	return all, nil
+}
+
+// addDHCP makes the DHCP server know a reservation, if it does not yet.
+func (c *Core) addDHCP(ctx context.Context, r state.Reservation) error {
+	has, err := c.libvirt.HasDHCPHost(ctx, r.MAC, r.IP)
+	if err != nil {
+		return err
+	}
+	if !has {
+		if err := c.libvirt.AddDHCPHost(ctx, r.Name, r.MAC, r.IP); err != nil {
+			return err
+		}
+	}
+	if err := c.freeLease(ctx, r); err != nil {
+		c.logf("Warning: an old VM can keep %s for up to an hour: %v", r.IP, err)
+	}
+	return nil
+}
+
+// freeLease ends the lease that another VM has on a reserved address, as the DHCP server
+// gives the address to nobody else before that.
+func (c *Core) freeLease(ctx context.Context, r state.Reservation) error {
+	leases, err := c.libvirt.Leases(ctx)
+	if err != nil {
+		return err
+	}
+	for _, lease := range leases {
+		if lease.IP != r.IP || strings.EqualFold(lease.MAC, r.MAC) {
+			continue
+		}
+		if infra.Answers(ctx, c.runner, r.IP) {
+			return fmt.Errorf("%s still uses it", lease.MAC)
+		}
+		gateway, err := c.libvirt.Gateway(ctx)
+		if err != nil {
+			return err
+		}
+		if err := c.releaseLease(gateway, lease); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RestoreReservations gives the DHCP server the reservations that it does not have,
+// as a network that was made again has none.
+func (c *Core) RestoreReservations(ctx context.Context) error {
+	return c.store.UpdateReservations(func(all []state.Reservation) ([]state.Reservation, error) {
+		for _, r := range all {
+			if r.MAC == "" {
+				continue
+			}
+			if err := c.addDHCP(ctx, r); err != nil {
+				return nil, fmt.Errorf("reservation of %s for %s: %w", r.IP, r.Name, err)
+			}
+		}
+		return all, nil
+	})
 }
 
 func (c *Core) freeIP(ctx context.Context, all []state.Reservation, first, last netip.Addr) (netip.Addr, error) {
@@ -125,7 +226,11 @@ func (c *Core) ReleaseIP(ctx context.Context, nameOrIP string) (state.Reservatio
 		}
 		released = all[i]
 		if released.MAC != "" {
-			if err := c.libvirt.RemoveDHCPHost(ctx, released.Name, released.MAC, released.IP); err != nil {
+			has, err := c.libvirt.HasDHCPHost(ctx, released.MAC, released.IP)
+			if err == nil && has {
+				err = c.libvirt.RemoveDHCPHost(ctx, released.Name, released.MAC, released.IP)
+			}
+			if err != nil {
 				return nil, fmt.Errorf("removing it from DHCP: %w", err)
 			}
 		}

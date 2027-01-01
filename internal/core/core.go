@@ -23,6 +23,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/netip"
 	"sync"
 
 	"github.com/shapeblue/mbx/internal/cloudstack"
@@ -47,6 +48,8 @@ type Core struct {
 	// cloning allows one VM to be cloned at a time
 	cloning      sync.Mutex
 	newZoneMaker func(url string) zoneMaker
+	// releaseLease is replaced in tests
+	releaseLease func(server netip.Addr, lease infra.Lease) error
 }
 
 // Options change how a Core works.
@@ -67,6 +70,7 @@ func New(cfg *config.Config, options Options) *Core {
 		progress: &syncWriter{w: options.Progress},
 		prompts:  options.Prompts,
 	}
+	c.releaseLease = infra.ReleaseLease
 	c.newZoneMaker = func(url string) zoneMaker { return cloudstack.NewClient(url, c.logf) }
 	return c
 }
