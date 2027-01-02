@@ -83,6 +83,9 @@ func (c *Core) Launch(ctx context.Context, name string) (VM, error) {
 		others = append(others, other)
 	}
 
+	if err := c.CheckRoute(ctx, server.IP); err != nil {
+		return server, err
+	}
 	zones := c.newZoneMaker("http://" + server.IP + ":8096/client/api")
 	if err := zones.WaitForAPI(ctx, 10*time.Minute); err != nil {
 		return server, errkind.AtStep(err, "wait for the management server")

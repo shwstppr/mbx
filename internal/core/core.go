@@ -68,6 +68,9 @@ type Options struct {
 
 // New returns a Core for an installation.
 func New(cfg *config.Config, options Options) *Core {
+	if options.Runner != nil {
+		options.Runner = infra.RouteChecker{Runner: options.Runner, Network: parseNetwork(cfg.Network)}
+	}
 	c := &Core{
 		root:         cfg.Root,
 		nfsDir:       cfg.NFSDir,
@@ -83,6 +86,11 @@ func New(cfg *config.Config, options Options) *Core {
 	c.releaseLease = infra.ReleaseLease
 	c.newZoneMaker = func(url string) zoneMaker { return cloudstack.NewClient(url, c.logf) }
 	return c
+}
+
+// CheckRoute returns an error when traffic to a VM would go to another network.
+func (c *Core) CheckRoute(ctx context.Context, ip string) error {
+	return infra.CheckRoute(ctx, c.runner, c.network, ip)
 }
 
 func (c *Core) logf(format string, args ...any) {

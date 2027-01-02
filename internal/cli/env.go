@@ -95,5 +95,9 @@ func (a *app) ssh(ctx context.Context, args []string) error {
 	if len(args) == 0 || args[0] == "" || strings.HasPrefix(args[0], "-") {
 		return fmt.Errorf("%w: mbx ssh <VM or IP address> [command]", errkind.ErrUsage)
 	}
-	return execProgram(infra.SSH(a.core.Address(ctx, args[0]), args[1:]...))
+	address := a.core.Address(ctx, args[0])
+	if err := a.core.CheckRoute(ctx, address); err != nil {
+		return err
+	}
+	return execProgram(infra.SSH(address, args[1:]...))
 }

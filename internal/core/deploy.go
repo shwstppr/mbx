@@ -205,6 +205,10 @@ func (c *Core) prepareDeploy(ctx context.Context, options DeployOptions) (source
 	if err != nil {
 		return
 	}
+	// A VM can get any address of this part of the network
+	if err = c.CheckRoute(ctx, gateway.Next().String()); err != nil {
+		return
+	}
 	defined, err = c.libvirt.VMs(ctx)
 	if err != nil {
 		return
@@ -480,6 +484,9 @@ func (c *Core) waitForVM(ctx context.Context, name string) (string, error) {
 	defer cancel()
 	for {
 		ip := c.libvirt.IP(waiting, name)
+		if err := c.CheckRoute(waiting, ip); err != nil {
+			return "", err
+		}
 		if ip != "" && c.runner.Run(waiting, infra.SSH(ip, "true")) == nil {
 			c.logf("%s is up at %s", name, ip)
 			return ip, nil
