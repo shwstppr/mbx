@@ -33,6 +33,13 @@ import (
 
 // Start starts the VMs of an environment that are not running.
 func (c *Core) Start(ctx context.Context, name string) error {
+	env, err := c.store.Get(name)
+	if err != nil {
+		return err
+	}
+	if err := c.checkEnvNetwork(ctx, env); err != nil {
+		return err
+	}
 	return c.eachVM(ctx, name, func(vm state.VM, defined, running bool) error {
 		if !defined {
 			return fmt.Errorf("%w: VM %s", errkind.ErrNotFound, vm.Name)

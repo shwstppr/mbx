@@ -74,8 +74,21 @@ network. The `mbx init` command initialises this network.
                             | IP: 172.20.x.y  |
                             +-----------------+
 
-The 172.20.0.0/16 RFC1918 private network is used, as the other 192.168.x.x and
+By default the 172.20.0.0/16 RFC1918 private network is used, as the other 192.168.x.x and
 10.x.x.x CIDRs may already be in use by VPN, lab resources and office/home networks.
+
+When something on your machine needs that range too, such as a VPN, give `mbx` another
+/16 network:
+
+    mbx network                               # shows the network
+    mbx network set 172.30.0.0/16 --dry-run   # only checks
+    mbx network set 172.30.0.0/16
+
+Connect the VPN first, as only then `mbx` can see which ranges it uses. All VMs on the
+network must be stopped. Existing environments are kept, but CloudStack has their
+addresses in its database, so they only work on the network that they were made on.
+`mbx start` refuses them until you set it back. Reserved IP addresses keep their last two
+numbers. Other addresses in this document are for the default network.
 
 To keep the setup simple, all MonkeyBox VMs have a single NIC which can be
 used as a single physical network in CloudStack that has the public, private,
@@ -325,7 +338,7 @@ Settings can be changed in `~/.config/mbx/config.toml`, or the file named in
     jobs_dir = "/export/monkeybox/jobs"
     nfs_dir = "/export/testing"
     libvirt_uri = "qemu:///system"
-    network = "172.20.0.0/16"          # only used when `mbx init` makes the network
+    network = "172.20.0.0/16"          # change it with `mbx network set`
 
 `mbx-legacy` does not read this file. Until all commands are rewritten, keep
 `boxes_dir` and `nfs_dir` as they are if you use those commands.
@@ -393,6 +406,7 @@ smoketests on them.
     MonkeyBox 🐵 v0.3
     Available commands are:
       init: initialises monkeynet and mbx templates
+      network: shows or changes the range of monkeynet
       package: builds packages from a git repo and sha/tag/branch
       list: lists available environments
       deploy: creates QA env with two monkeybox VMs and creates marvin cfg file

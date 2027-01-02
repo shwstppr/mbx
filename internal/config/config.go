@@ -25,6 +25,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 
 	"github.com/BurntSushi/toml"
 )
@@ -45,6 +46,9 @@ type Config struct {
 	LibvirtURI string `toml:"libvirt_uri"`
 	// Network is the /16 network that init makes for the VMs.
 	Network string `toml:"network"`
+	// UserFile is the config file of the user, which may not exist. It is empty without a
+	// home directory.
+	UserFile string `toml:"-"`
 }
 
 // Load returns the defaults, changed by the config file of the installation and then by
@@ -77,10 +81,43 @@ func Load() (*Config, error) {
 		}
 		path = filepath.Join(dir, "mbx", "config.toml")
 	}
+	cfg.UserFile = path
 	if err := cfg.read(path); err != nil && (explicit || !errors.Is(err, fs.ErrNotExist)) {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+// networkSetting matches the line of the setting up to the end of its value.
+var networkSetting = regexp.MustCompile(`(?m)^[ \t]*network[ \t]*=[ \t]*("[^"\n]*"|'[^'\n]*')`)
+
+// SaveNetwork changes the network, also in the config file of the user. The rest of the
+// file stays as it is.
+func (cfg *Config) SaveNetwork(network string) error {
+	if cfg.Network == network {
+		return nil
+	}
+	if cfg.UserFile == "" {
+		return errors.New("there is no home directory for it")
+	}
+	data, err := os.ReadFile(cfg.UserFile)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	setting, content := fmt.Sprintf("network = %q", network), string(data)
+	if networkSetting.MatchString(content) {
+		content = networkSetting.ReplaceAllLiteralString(content, setting)
+	} else {
+		content = setting + "\n" + content
+	}
+	if err := os.MkdirAll(filepath.Dir(cfg.UserFile), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(cfg.UserFile, []byte(content), 0o644); err != nil {
+		return err
+	}
+	cfg.Network = network
+	return nil
 }
 
 // read changes the settings that are in a file.

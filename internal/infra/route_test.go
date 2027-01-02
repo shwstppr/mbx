@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"slices"
 	"testing"
 
 	"github.com/shapeblue/mbx/internal/errkind"
@@ -53,9 +54,27 @@ func TestRouteChecker(t *testing.T) {
 		{"another program", vpn, Command{Name: "docker", Args: []string{"root@10.5.0.60"}}, false},
 	} {
 		runner := &routeRunner{route: test.route}
-		err := RouteChecker{runner, netip.MustParsePrefix("10.5.0.0/16")}.Run(context.Background(), test.command)
+		err := RouteChecker{runner, func(context.Context) netip.Prefix { return netip.MustParsePrefix("10.5.0.0/16") }}.Run(context.Background(), test.command)
 		if errors.Is(err, errkind.ErrConflict) != test.fails || (runner.ran == 0) != test.fails {
 			t.Errorf("%s: got %v, ran %d", test.name, err, runner.ran)
 		}
+	}
+}
+
+func TestRoutes(t *testing.T) {
+	routes, err := Routes(context.Background(), &routeRunner{route: `default via 192.168.2.1 dev wlan0 proto dhcp src 192.168.2.9 metric 600
+172.20.0.0/24 via 10.9.0.1 dev tun0
+10.8.0.7 dev tun0 scope link
+blackhole 10.50.0.0/16
+local 172.17.0.1 dev docker0 table local proto kernel scope host src 172.17.0.1
+`})
+	want := []Route{
+		{netip.MustParsePrefix("172.20.0.0/24"), "tun0"},
+		{netip.MustParsePrefix("10.8.0.7/32"), "tun0"},
+		{netip.MustParsePrefix("10.50.0.0/16"), "blackhole"},
+		{netip.MustParsePrefix("172.17.0.1/32"), "docker0"},
+	}
+	if err != nil || !slices.Equal(routes, want) {
+		t.Errorf("got %v, %v, want %v", routes, err, want)
 	}
 }

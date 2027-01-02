@@ -41,6 +41,7 @@ func TestDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Config{Root: "/opt/mbx", BoxesDir: "/opt/mbx/boxes", TemplatesDir: "/opt/mbx/templates", JobsDir: "/opt/mbx/jobs", NFSDir: "/export/testing", LibvirtURI: "qemu:///system", Network: "172.20.0.0/16"}
+	want.UserFile = os.Getenv("MBX_CONFIG")
 	if *cfg != want {
 		t.Errorf("got %+v, want %+v", *cfg, want)
 	}
@@ -97,5 +98,43 @@ func TestMissingFile(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	if _, err := Load(); err != nil {
 		t.Errorf("the default file is optional: %v", err)
+	}
+}
+
+func TestSaveNetwork(t *testing.T) {
+	for _, test := range []struct{ name, content, want string }{
+		{"no setting", "boxes_dir = \"/data\"\n", "network = \"10.7.0.0/16\"\nboxes_dir = \"/data\"\n"},
+		{"with a comment", "# network = \"1\"\nnetwork = '172.20.0.0/16' # mine\n", "# network = \"1\"\nnetwork = \"10.7.0.0/16\" # mine\n"},
+		{"the same", "network=\"10.7.0.0/16\"\n", "network=\"10.7.0.0/16\"\n"},
+	} {
+		cfg, err := load(t, test.content)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.SaveNetwork("10.7.0.0/16"); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(cfg.UserFile); string(got) != test.want {
+			t.Errorf("%s: got %q, want %q", test.name, got, test.want)
+		}
+		if cfg, err = Load(); err != nil || cfg.Network != "10.7.0.0/16" {
+			t.Errorf("%s: read %+v, %v", test.name, cfg, err)
+		}
+	}
+
+	// The file and its directory are made when needed
+	t.Setenv("MBX_ROOT", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	os.Unsetenv("MBX_CONFIG")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.SaveNetwork("10.7.0.0/16"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(home, "mbx", "config.toml")); string(got) != "network = \"10.7.0.0/16\"\n" {
+		t.Errorf("got %q", got)
 	}
 }

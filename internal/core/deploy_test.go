@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -274,6 +275,9 @@ func TestDeployChecks(t *testing.T) {
 	if err != nil || plan.MemoryGB != 20 || len(plan.VMs) != 3 || plan.VMs[0].Name != "a-mgmt1" || plan.VMs[2].Repo != "http://repo/el8" {
 		t.Errorf("got plan %+v, %v", plan, err)
 	}
+	runner.commands = slices.DeleteFunc(runner.commands, func(command string) bool {
+		return strings.HasPrefix(command, "ip -o route get") // only reads
+	})
 	if envs, _ := core.store.List(); len(envs) != 0 || len(runner.commands) != 0 {
 		t.Errorf("changed something: %v, %v", envs, runner.commands)
 	}

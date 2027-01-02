@@ -79,6 +79,7 @@ Commands:
   stop       stop all VMs of an environment
   destroy    destroy an environment
   ip         reserve IP addresses for your own servers, see 'mbx ip help'
+  network    show or change the network of the VMs, see 'mbx network help'
   job        list, follow and cancel background jobs, see 'mbx job help'
   help       show this help
 
@@ -108,6 +109,7 @@ var commands = map[string]func(a *app, ctx context.Context, args []string) error
 	"destroy": (*app).destroy,
 	"ssh":     (*app).ssh,
 	"ip":      (*app).ip,
+	"network": (*app).network,
 	"job":     (*app).job,
 }
 

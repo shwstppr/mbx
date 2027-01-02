@@ -54,14 +54,53 @@ func CheckRoute(ctx context.Context, runner Runner, network netip.Prefix, addres
 		device = match[1]
 	}
 	return errkind.WithFix(fmt.Errorf("%w: traffic to %s goes to %s and not to the VMs of mbx, which use %v", errkind.ErrConflict, address, device, network),
-		"disconnect the VPN that has this route, or use another network for mbx")
+		"disconnect the VPN that has this route, or move mbx to another network, see 'mbx network help'")
+}
+
+// Route is a range of addresses and the device that this machine reaches them with.
+type Route struct {
+	Network netip.Prefix
+	Device  string
+}
+
+// Routes returns the IPv4 routes of this machine, without the default ones.
+func Routes(ctx context.Context, runner Runner) ([]Route, error) {
+	out, err := runner.Output(ctx, "ip", "-o", "-4", "route", "show", "table", "all")
+	if err != nil {
+		return nil, err
+	}
+	routes := []Route{}
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		// The type comes first, unless it is unicast
+		for _, field := range fields[:min(2, len(fields))] {
+			network, err := netip.ParsePrefix(field)
+			if err != nil {
+				ip, err := netip.ParseAddr(field)
+				if err != nil {
+					continue
+				}
+				network = netip.PrefixFrom(ip, ip.BitLen())
+			}
+			if network.Bits() == 0 {
+				break
+			}
+			route := Route{Network: network, Device: fields[0]}
+			if match := routeDevice.FindStringSubmatch(line); match != nil {
+				route.Device = match[1]
+			}
+			routes = append(routes, route)
+			break
+		}
+	}
+	return routes, nil
 }
 
 // RouteChecker is a Runner that checks the route to a VM before each use of SSH, as a
 // VPN can connect at any time.
 type RouteChecker struct {
 	Runner
-	Network netip.Prefix
+	Network func(context.Context) netip.Prefix
 }
 
 // Run implements Runner.
@@ -86,7 +125,7 @@ func (r RouteChecker) check(ctx context.Context, name string, args []string) err
 	}
 	for _, arg := range args {
 		if match := sshHost.FindStringSubmatch(arg); match != nil {
-			return CheckRoute(ctx, r.Runner, r.Network, match[1])
+			return CheckRoute(ctx, r.Runner, r.Network(ctx), match[1])
 		}
 	}
 	return nil

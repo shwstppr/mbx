@@ -38,10 +38,11 @@ type Core struct {
 	root         string
 	nfsDir       string
 	templatesDir string
-	network      netip.Prefix
-	store        state.Store
-	libvirt      infra.Libvirt
-	runner       infra.Runner
+	// network is the one in the config file, for a new network
+	network netip.Prefix
+	store   state.Store
+	libvirt infra.Libvirt
+	runner  infra.Runner
 	// progress gets messages and the output of long-running programs
 	progress io.Writer
 	// prompts tells whether sudo may ask for a password
@@ -50,6 +51,9 @@ type Core struct {
 	cacheDir string
 	// cloning allows one VM to be cloned at a time
 	cloning sync.Mutex
+	// live is the network that the VMs have, once it is known
+	live     netip.Prefix
+	liveLock sync.Mutex
 	// pollInterval is shorter in tests
 	pollInterval time.Duration
 	// warnings is for those of work that runs at the same time
@@ -68,10 +72,11 @@ type Options struct {
 
 // New returns a Core for an installation.
 func New(cfg *config.Config, options Options) *Core {
+	c := &Core{}
 	if options.Runner != nil {
-		options.Runner = infra.RouteChecker{Runner: options.Runner, Network: parseNetwork(cfg.Network)}
+		options.Runner = infra.RouteChecker{Runner: options.Runner, Network: c.vmNetwork}
 	}
-	c := &Core{
+	*c = Core{
 		root:         cfg.Root,
 		nfsDir:       cfg.NFSDir,
 		templatesDir: cfg.TemplatesDir,
@@ -90,7 +95,7 @@ func New(cfg *config.Config, options Options) *Core {
 
 // CheckRoute returns an error when traffic to a VM would go to another network.
 func (c *Core) CheckRoute(ctx context.Context, ip string) error {
-	return infra.CheckRoute(ctx, c.runner, c.network, ip)
+	return infra.CheckRoute(ctx, c.runner, c.vmNetwork(ctx), ip)
 }
 
 func (c *Core) logf(format string, args ...any) {

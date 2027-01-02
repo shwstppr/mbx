@@ -30,7 +30,10 @@ import (
 // Network is the libvirt network that all VMs are on.
 const Network = "monkeynet"
 
-var gateway = regexp.MustCompile(`<ip [^>]*address='([0-9.]+)'`)
+var (
+	gateway = regexp.MustCompile(`<ip [^>]*address='([0-9.]+)'`)
+	bridge  = regexp.MustCompile(`<bridge [^>]*name='([^']+)'`)
+)
 
 // Gateway returns the host's address on the network.
 func (l Libvirt) Gateway(ctx context.Context) (netip.Addr, error) {
@@ -100,4 +103,50 @@ func (l Libvirt) updateDHCPHost(ctx context.Context, action, name, mac string, i
 func Answers(ctx context.Context, runner Runner, ip netip.Addr) bool {
 	_, err := runner.Output(ctx, "ping", "-c", "1", "-W", "1", ip.String())
 	return err == nil
+}
+
+// Bridge returns the name of the network's bridge on this machine.
+func (l Libvirt) Bridge(ctx context.Context) (string, error) {
+	out, err := l.Runner.Output(ctx, "virsh", "-c", l.URI, "net-dumpxml", Network)
+	if err != nil {
+		return "", err
+	}
+	match := bridge.FindStringSubmatch(out)
+	if match == nil {
+		return "", fmt.Errorf("network %s has no bridge", Network)
+	}
+	return match[1], nil
+}
+
+// NetworkXML returns the definition of the network, as it is used at its next start.
+func (l Libvirt) NetworkXML(ctx context.Context) (string, error) {
+	return l.Runner.Output(ctx, "virsh", "-c", l.URI, "net-dumpxml", "--inactive", Network)
+}
+
+// StopNetwork stops the network, but does not remove it.
+func (l Libvirt) StopNetwork(ctx context.Context) error {
+	return l.virsh(ctx, "net-destroy", Network)
+}
+
+// NetworkUsers returns the active VMs that are on the network, also through its bridge.
+func (l Libvirt) NetworkUsers(ctx context.Context, bridge string) ([]string, error) {
+	// Without an option this has paused VMs too
+	active, err := l.Runner.Output(ctx, "virsh", "-c", l.URI, "list", "--name")
+	if err != nil {
+		return nil, err
+	}
+	users := []string{}
+	for _, vm := range strings.Split(active, "\n") {
+		if vm = strings.TrimSpace(vm); vm == "" {
+			continue
+		}
+		out, err := l.Runner.Output(ctx, "virsh", "-c", l.URI, "domiflist", vm)
+		if err != nil {
+			return nil, err
+		}
+		if fields := strings.Fields(out); slices.Contains(fields, Network) || slices.Contains(fields, bridge) {
+			users = append(users, vm)
+		}
+	}
+	return users, nil
 }

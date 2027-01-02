@@ -80,7 +80,7 @@ func (c *Core) initNetwork(ctx context.Context) error {
 		}
 		c.logf("Network %s exists, with gateway %s", infra.Network, gateway)
 		if c.network.IsValid() && !c.network.Contains(gateway) {
-			c.logf("Warning: that is not in %s, the network in the config file", c.network)
+			c.logf("Warning: that is not in %s, the network in the config file; 'mbx network set' changes both", c.network)
 		}
 		return nil
 	}
@@ -89,8 +89,7 @@ func (c *Core) initNetwork(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		bytes := c.network.Addr().As4()
-		xml := strings.ReplaceAll(string(data), "'172.20.", fmt.Sprintf("'%d.%d.", bytes[0], bytes[1]))
+		xml := strings.ReplaceAll(string(data), "'172.20.", "'"+firstBytes(c.network))
 		// Libvirt chooses a free name, as virbr1 can be in use here
 		xml = strings.Replace(xml, "<bridge name='virbr1'", "<bridge", 1)
 		c.logf("Making network %s with %s", infra.Network, c.network)
