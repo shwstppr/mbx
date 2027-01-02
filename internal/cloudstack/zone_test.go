@@ -131,6 +131,9 @@ func launch(t *testing.T, s *server) error {
 	if err := client.WaitForAPI(context.Background(), time.Second); err != nil {
 		t.Fatal(err)
 	}
+	if err := client.ChangeSettings(context.Background(), &config); err != nil {
+		return err
+	}
 	return client.Launch(context.Background(), &config)
 }
 

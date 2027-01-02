@@ -40,12 +40,21 @@ type fakeZones struct {
 	url    string
 	config *cloudstack.Config
 	err    error
+	calls  []string
 }
 
-func (f *fakeZones) WaitForAPI(context.Context, time.Duration) error { return nil }
+func (f *fakeZones) WaitForAPI(context.Context, time.Duration) error {
+	f.calls = append(f.calls, "wait")
+	return nil
+}
+
+func (f *fakeZones) ChangeSettings(context.Context, *cloudstack.Config) error {
+	f.calls = append(f.calls, "settings")
+	return nil
+}
 
 func (f *fakeZones) Launch(_ context.Context, config *cloudstack.Config) error {
-	f.config = config
+	f.config, f.calls = config, append(f.calls, "zone")
 	return f.err
 }
 
@@ -73,7 +82,7 @@ func TestLaunch(t *testing.T) {
 	}
 
 	// Marvin is optional
-	zones.err, runner.fail = nil, "marvin.marvinPlugin"
+	zones.err, zones.calls, runner.fail = nil, nil, "marvin.marvinPlugin"
 	server, err := core.Launch(context.Background(), env.Name)
 	if err != nil || server.URL != "http://10.5.0.60:8080/client" {
 		t.Errorf("got %+v, %v", server, err)
@@ -86,6 +95,12 @@ func TestLaunch(t *testing.T) {
 	}
 	if got := runner.scripts["10.5.0.60"]; !strings.Contains(got, "/sysvm.qcow2.bz2 root@10.5.0.60:"+systemVMDir) {
 		t.Error("the system VM template was not copied")
+	}
+	if got := strings.Join(zones.calls, " "); got != "wait settings wait zone" {
+		t.Errorf("did %s", got)
+	}
+	if !strings.Contains(runner.scripts["10.5.0.60"], "systemctl restart cloudstack-management") {
+		t.Error("did not restart the management server after the settings changed")
 	}
 	if downloads.Load() != 1 {
 		t.Errorf("downloaded the template %d times", downloads.Load())

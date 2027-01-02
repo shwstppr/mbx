@@ -24,8 +24,9 @@ import (
 	"time"
 )
 
-// Launch changes the global settings, then creates and enables the zones.
-func (c *Client) Launch(ctx context.Context, config *Config) error {
+// ChangeSettings changes the global settings. CloudStack uses many of them only after a
+// restart.
+func (c *Client) ChangeSettings(_ context.Context, config *Config) error {
 	if err := c.checkNew(config.Zones); err != nil {
 		return err
 	}
@@ -36,6 +37,14 @@ func (c *Client) Launch(ctx context.Context, config *Config) error {
 		if _, err := c.api.Configuration.UpdateConfiguration(p); err != nil {
 			return fmt.Errorf("setting %s: %w", setting.Name, err)
 		}
+	}
+	return nil
+}
+
+// Launch creates and enables the zones.
+func (c *Client) Launch(ctx context.Context, config *Config) error {
+	if err := c.checkNew(config.Zones); err != nil {
+		return err
 	}
 	for _, zone := range config.Zones {
 		if err := c.createZone(ctx, zone); err != nil {

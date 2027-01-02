@@ -33,6 +33,7 @@ import (
 // zoneMaker makes the zones of an environment. Tests replace it.
 type zoneMaker interface {
 	WaitForAPI(ctx context.Context, limit time.Duration) error
+	ChangeSettings(ctx context.Context, config *cloudstack.Config) error
 	Launch(ctx context.Context, config *cloudstack.Config) error
 }
 
@@ -86,6 +87,23 @@ func (c *Core) Launch(ctx context.Context, name string) (VM, error) {
 	if err := zones.WaitForAPI(ctx, 10*time.Minute); err != nil {
 		return server, errkind.AtStep(err, "wait for the management server")
 	}
+	if err := zones.ChangeSettings(ctx, config); err != nil {
+		return server, errkind.AtStep(err, "change the global settings")
+	}
+	// CloudStack reads many settings only when it starts
+	err = inParallel(ctx, len(servers), func(ctx context.Context, i int) error {
+		ip := append([]VM{server}, others...)[i].IP
+		if err := c.runScript(ctx, c.hostOutput(ip), ip, "systemctl restart cloudstack-management", nil); err != nil {
+			return errkind.AtStep(err, "restart the management server")
+		}
+		return c.waitForManagement(ctx, ip)
+	})
+	if err != nil {
+		return server, err
+	}
+	if err := zones.WaitForAPI(ctx, 10*time.Minute); err != nil {
+		return server, errkind.AtStep(err, "wait for the management server")
+	}
 	output := &prefixWriter{prefix: server.Name + ": ", w: c.progress}
 	// The system VMs have little to do here
 	prepare := `set -ex
@@ -100,9 +118,6 @@ mkdir -p /marvin
 		return server, errkind.AtStep(err, "copy the system VM template")
 	}
 	err = inParallel(ctx, len(others), func(ctx context.Context, i int) error {
-		if err := c.waitForManagement(ctx, others[i].IP); err != nil {
-			return err
-		}
 		return c.seedSystemVMTemplate(ctx, c.hostOutput(others[i].IP), others[i].IP)
 	})
 	if err != nil {
