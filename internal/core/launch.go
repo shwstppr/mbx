@@ -35,6 +35,7 @@ type zoneMaker interface {
 	WaitForAPI(ctx context.Context, limit time.Duration) error
 	ChangeSettings(ctx context.Context, config *cloudstack.Config) error
 	Launch(ctx context.Context, config *cloudstack.Config) error
+	AddPools(pools []cloudstack.Storage) (bool, error)
 }
 
 // Env returns an environment.
@@ -65,6 +66,9 @@ func (c *Core) Launch(ctx context.Context, name string) (VM, error) {
 	config, err := cloudstack.ReadConfig(configFile)
 	if err != nil {
 		return VM{}, err
+	}
+	if err := c.startStorageOf(ctx, env); err != nil {
+		return VM{}, errkind.AtStep(err, "check the storage server")
 	}
 	defined, err := c.libvirt.VMs(ctx)
 	if err != nil {

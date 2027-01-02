@@ -20,6 +20,7 @@ package cloudstack
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -226,23 +227,49 @@ func (c *Client) createCluster(ctx context.Context, zoneID, podID string, cluste
 	return c.createPools(cluster.PrimaryStorages, zoneID, podID, created.Id)
 }
 
+// AddPools adds primary storage to the first KVM cluster. It returns false when there is none,
+// as in an environment that was not launched yet.
+func (c *Client) AddPools(pools []Storage) (bool, error) {
+	p := c.api.Cluster.NewListClustersParams()
+	p.SetHypervisor("KVM")
+	clusters, err := c.api.Cluster.ListClusters(p)
+	if err != nil || len(clusters.Clusters) == 0 {
+		return false, err
+	}
+	first := clusters.Clusters[0]
+	return true, c.createPools(pools, first.Zoneid, first.Podid, first.Id)
+}
+
 // createPools adds primary storage to a cluster, or to the whole zone without one.
 func (c *Client) createPools(pools []Storage, zoneID, podID, clusterID string) error {
 	for _, pool := range pools {
-		c.Log("Adding primary storage %s", pool.URL)
+		c.Log("Adding primary storage %s", withoutSecret(pool.URL))
 		p := c.api.Pool.NewCreateStoragePoolParams(pool.Name, pool.URL, zoneID)
+		set(p.SetProvider, pool.Provider)
+		set(p.SetTags, pool.Tags)
+		if len(pool.Details) > 0 {
+			p.SetDetails(pool.Details)
+		}
 		if clusterID == "" {
 			p.SetScope("zone")
+		} else if pool.Scope == "zone" {
+			p.SetScope("zone")
+			p.SetHypervisor("KVM")
 		} else {
 			p.SetPodid(podID)
 			p.SetClusterid(clusterID)
 		}
 		if _, err := c.api.Pool.CreateStoragePool(p); err != nil {
-			return fmt.Errorf("primary storage %s: %w", pool.Name, err)
+			return fmt.Errorf("primary storage %s: %s", pool.Name, withoutSecret(err.Error()))
 		}
 	}
 	return nil
 }
+
+var userInfo = regexp.MustCompile(`://[^@ ]*@`)
+
+// withoutSecret hides the user and key in URLs, such as those of Ceph.
+func withoutSecret(text string) string { return userInfo.ReplaceAllString(text, "://***@") }
 
 func (c *Client) waitForHosts(ctx context.Context, clusterID string, count int) error {
 	return c.wait(ctx, 5*time.Minute, "the hosts to be up", func() (bool, string, error) {

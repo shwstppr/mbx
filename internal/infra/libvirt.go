@@ -19,8 +19,12 @@ package infra
 
 import (
 	"context"
+	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Libvirt manages VMs through virsh.
@@ -61,6 +65,33 @@ func (l Libvirt) CloneVM(ctx context.Context, original, name, disk, memory strin
 	return l.virsh(ctx, "setmem", name, memory, "--config")
 }
 
+// AddDisk gives a VM an empty disk in a new file. It is /dev/vdb there.
+func (l Libvirt) AddDisk(ctx context.Context, vm, file string, sizeGB int, running bool) error {
+	if _, err := l.Runner.Output(ctx, "qemu-img", "create", "-q", "-f", "qcow2", file, strconv.Itoa(sizeGB)+"G"); err != nil {
+		return err
+	}
+	args := []string{"attach-disk", vm, file, "vdb", "--driver", "qemu", "--subdriver", "qcow2", "--targetbus", "virtio", "--config"}
+	if running {
+		args = append(args, "--live")
+	}
+	return l.virsh(ctx, args...)
+}
+
+var macAddress = regexp.MustCompile(`(?i)\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b`)
+
+// MAC returns the MAC address of the first network card of a VM.
+func (l Libvirt) MAC(ctx context.Context, vm string) (string, error) {
+	out, err := l.Runner.Output(ctx, "virsh", "-c", l.URI, "domiflist", vm)
+	if err != nil {
+		return "", err
+	}
+	mac := macAddress.FindString(out)
+	if mac == "" {
+		return "", fmt.Errorf("VM %s has no network card", vm)
+	}
+	return mac, nil
+}
+
 // StartVM starts a VM that is not running.
 func (l Libvirt) StartVM(ctx context.Context, name string) error {
 	return l.virsh(ctx, "start", name)
@@ -69,6 +100,25 @@ func (l Libvirt) StartVM(ctx context.Context, name string) error {
 // StopVM powers off a running VM.
 func (l Libvirt) StopVM(ctx context.Context, name string) error {
 	return l.virsh(ctx, "destroy", name)
+}
+
+// ShutDownVM lets a running VM end cleanly, and powers it off when it takes too long.
+func (l Libvirt) ShutDownVM(ctx context.Context, name string, limit time.Duration) error {
+	if err := l.virsh(ctx, "shutdown", name); err != nil {
+		return err
+	}
+	for end := time.Now().Add(limit); time.Now().Before(end); {
+		vms, err := l.VMs(ctx)
+		if err != nil || !vms[name] {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+	return l.StopVM(ctx, name)
 }
 
 // UndefineVM removes a stopped VM, but not its disks.

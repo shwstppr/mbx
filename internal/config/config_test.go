@@ -42,6 +42,7 @@ func TestDefaults(t *testing.T) {
 	}
 	want := Config{Root: "/opt/mbx", BoxesDir: "/opt/mbx/boxes", TemplatesDir: "/opt/mbx/templates", JobsDir: "/opt/mbx/jobs", NFSDir: "/export/testing", LibvirtURI: "qemu:///system", Network: "172.20.0.0/16", AgentAccess: "deny", AgentMaxEnvs: 2, AgentMaxMemoryGB: 24, AgentExpiryHours: 24}
 	want.UserFile = os.Getenv("MBX_CONFIG")
+	want.ExtensionsDir = filepath.Join(filepath.Dir(want.UserFile), "extensions")
 	if *cfg != want {
 		t.Errorf("got %+v, want %+v", *cfg, want)
 	}

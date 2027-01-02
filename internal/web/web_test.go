@@ -77,6 +77,8 @@ func newFake() *fakeMbx {
 		"test qa1-a-1-kvm --reports":    `{"reports": [{"time": "2027-01-01T00:00:00Z", "passed": 1, "failed": 1, "tests": [{"name": "test_01", "result": "failed", "message": "oh"}]}]}`,
 		"destroy qa1-a-1-kvm --dry-run": `{"vms": [{"name": "vm1", "state": "running"}], "storage": "/x"}`,
 		"ip list":                       `{"reservations": [{"name": "minio", "ip": "1.2.3.5"}]}`,
+		"ext list": `{"extensions": [{"name": "ceph", "description": "a <b>", "create": [{"name": "size", "default": "50"}], "connect": [{"name": "key", "secret": true}]}, {"name": "bad", "error": "no JSON"}],
+			"servers": [{"name": "ceph1", "extension": "ceph", "status": "ready", "vm": "mbxs-ceph1", "state": "running", "envs": ["qa1-a-1-kvm"], "leftovers": ["x"]}]}`,
 		"run --reports": `{"runs": [{"name": "nightly", "result": "failed", "started": "2027-01-01T00:00:00Z", "ended": "2027-01-01T01:00:00Z", "dir": "/x/runs/r-1", "env": "qa9-gone",
 			"builds": [{"pr": "77", "distro": "debian", "commit": "0123456789"}], "steps": [{"name": "launch", "seconds": 61, "error": "<b>"}], "tests": {"passed": 3, "failed": 1, "tests": [{"name": "test_09", "result": "failed"}]}}]}`,
 		"run --name":   `{"vms": [{"name": "a"}], "memory_gb": 20, "builds": ["debian"]}`,
@@ -111,6 +113,7 @@ func TestPages(t *testing.T) {
 		"/new":                      {"mbxt-kvm-el8", "Build of 4.22", ">12<"},
 		"/builds":                   {"PR 12", "01234567"},
 		"/runs":                     {"nightly", "PR 77", "3 passed, 1 failed", "/runs/r-1", "Keep the environment", "mbxt-kvm-el8", "<option value=\"12\""},
+		"/storage":                  {"a &lt;b&gt;", "mbxs-ceph1", "option-size", "no JSON", "1 to clean up", "/envs/qa1-a-1-kvm"},
 		"/runs/r-1":                 {"1m1s", "&lt;b&gt;", "test_09", "which was destroyed", "01234567"},
 		"/jobs":                     {"mbx test qa1-a-1-kvm x"},
 		"/jobs/j1":                  {"exit status 1", "/envs/qa1-a-1-kvm", "1m0s"},
@@ -136,7 +139,7 @@ func TestPages(t *testing.T) {
 }
 
 func TestEmptyInstallation(t *testing.T) {
-	for _, path := range []string{"/", "/new", "/builds", "/runs", "/jobs", "/addresses", "/history"} {
+	for _, path := range []string{"/", "/new", "/builds", "/runs", "/storage", "/jobs", "/addresses", "/history"} {
 		if w := do(t, &fakeMbx{}, "GET", path, nil); w.Code != http.StatusOK {
 			t.Errorf("%s: got code %d, %s", path, w.Code, w.Body)
 		}
@@ -163,6 +166,11 @@ func TestChanges(t *testing.T) {
 			"--background run --name=a --type=standard --repo=a/b --tag=12 --flags=-x --hostcount=2 --mgmt-count=1 --template=t --tags=advanced --timeout=2h test_a"},
 		{"/runs", "name=a&source=old&build=4.22&ref=12&type=simulator&zone=z&all=1&tests=x&keep=1&tags=t&timeout=1h",
 			"--background run --name=a --type=simulator --build=4.22 --zone=z --tags=t --timeout=1h --keep --all"},
+		{"/new", "name=a&type=all-in-one&template=t&storage=ceph1&storagesize=30", "--background deploy a --type=all-in-one --host-template=t --storage=ceph1 --storage-size=30"},
+		{"/storage/ceph/create", "name=c2&option-size=9&option-other=1", "--background ceph create --name=c2 --size=9"},
+		{"/storage/ceph/connect", "name=c3&address=10.1.1.1&option-key=/k", "--background ceph connect --name=c3 --key=/k 10.1.1.1"},
+		{"/storage/ceph/attach", "name=ceph1&env=qa1-a-1-kvm&storagesize=40", "--background ceph attach --name=ceph1 --storage-size=40 qa1-a-1-kvm"},
+		{"/storage/ceph/remove", "name=ceph1", "--background ceph remove --name=ceph1"},
 		{"/jobs/j1/cancel", "", "job cancel j1"},
 		{"/addresses", "name=minio&mac=1:2", "ip reserve minio --mac=1:2"},
 		{"/addresses/minio/release", "", "ip release minio"},
@@ -178,13 +186,13 @@ func TestChanges(t *testing.T) {
 func TestBadInput(t *testing.T) {
 	for _, test := range []struct{ path, form string }{
 		{"/envs/--all/stop", ""}, {"/envs/a/test", "tests=--all"}, {"/envs/a/test", "tests="}, {"/envs/a/expire", "time=--x"},
-		{"/envs/a/upgrade", ""}, {"/new", "name=--dry-run"}, {"/new", "name=a&type=simulator"}, {"/builds", "repo=a"}, {"/runs", "name=a&tests=--all"}, {"/addresses", "name=-x"},
+		{"/envs/a/upgrade", ""}, {"/new", "name=--dry-run"}, {"/new", "name=a&type=simulator"}, {"/builds", "repo=a"}, {"/runs", "name=a&tests=--all"}, {"/storage/ceph/nonsense", "name=x"}, {"/storage/other/create", "name=x"}, {"/storage/ceph/attach", "name=x&env=--all"}, {"/storage/ceph/connect", "name=x&address=--x"}, {"/addresses", "name=-x"},
 	} {
 		mbx := newFake()
 		form, _ := url.ParseQuery(test.form)
 		w := do(t, mbx, "POST", test.path, form)
 		for _, call := range mbx.calls {
-			if call != "list" && call != "builds" && call != "ip list" && call != "run --reports" {
+			if call != "list" && call != "builds" && call != "ip list" && call != "run --reports" && call != "ext list" {
 				t.Errorf("%s %s: called %q", test.path, test.form, call)
 			}
 		}

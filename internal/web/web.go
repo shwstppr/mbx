@@ -55,6 +55,7 @@ type (
 		Hypervisor string
 		Status     string
 		Repo       string
+		Storage    string
 		Owner      string
 		Created    *time.Time
 		Expires    *time.Time
@@ -98,6 +99,21 @@ type (
 			Seconds     float64
 		}
 		Tests *report
+	}
+	option struct {
+		Name, Description, Default string
+		Required, Secret           bool
+	}
+	storage struct {
+		Extensions []struct {
+			Name, Description, Error string
+			Create, Connect          *[]option
+			Size                     *struct{ Description string }
+		}
+		Servers []struct {
+			Name, Extension, Status, Address, VM, State, Owner string
+			Envs, Leftovers                                    []string
+		}
 	}
 	reservation struct{ Name, IP, MAC, Owner string }
 	action      struct {
@@ -192,6 +208,8 @@ func New(mbx Mbx, key string, port int) http.Handler {
 	mux.HandleFunc("GET /runs", s.runs)
 	mux.HandleFunc("POST /runs", s.startRun)
 	mux.HandleFunc("GET /runs/{id}", s.run)
+	mux.HandleFunc("GET /storage", s.storage)
+	mux.HandleFunc("POST /storage/{extension}/{action}", s.changeStorage)
 	mux.HandleFunc("GET /jobs", s.jobs)
 	mux.HandleFunc("GET /jobs/{id}", s.job)
 	mux.HandleFunc("GET /jobs/{id}/log", s.jobLog)
@@ -416,8 +434,8 @@ func (s *server) confirmDestroy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var plan struct {
-		VMs     []vm
-		Storage string
+		VMs             []vm
+		Storage, Server string
 	}
 	if err := s.get(r.Context(), &plan, "destroy", name, "--dry-run"); err != nil {
 		s.fail(w, err)
@@ -463,8 +481,13 @@ func (s *server) showNew(w http.ResponseWriter, r *http.Request, form map[string
 		s.fail(w, err)
 		return
 	}
+	var servers storage
+	if err := s.get(r.Context(), &servers, "ext", "list"); err != nil {
+		s.fail(w, err)
+		return
+	}
 	s.render(w, "new", page{Title: "New environment", Section: "new", Form: form, Error: failed,
-		Data: map[string]any{"Templates": kvmTemplates(list.Templates), "Builds": buildNames(builds.Builds, false), "SimulatorBuilds": buildNames(builds.Builds, true), "Plan": checked}})
+		Data: map[string]any{"Templates": kvmTemplates(list.Templates), "Builds": buildNames(builds.Builds, false), "SimulatorBuilds": buildNames(builds.Builds, true), "Servers": servers.Servers, "Plan": checked}})
 }
 
 // formOf returns the named fields of a form.
@@ -477,7 +500,7 @@ func formOf(r *http.Request, names ...string) map[string]string {
 }
 
 func (s *server) deploy(w http.ResponseWriter, r *http.Request) {
-	form := formOf(r, "name", "type", "template", "hosttemplate", "build", "simbuild", "zone", "hosts", "servers", "expires")
+	form := formOf(r, "name", "type", "template", "hosttemplate", "build", "simbuild", "zone", "hosts", "servers", "expires", "storage", "storagesize")
 	if !validName.MatchString(form["name"]) {
 		s.showNew(w, r, form, nil, invalid("Give it a name with only letters, digits and dashes."))
 		return
@@ -503,6 +526,12 @@ func (s *server) deploy(w http.ResponseWriter, r *http.Request) {
 	}
 	if build != "" {
 		args = append(args, "--build="+build)
+	}
+	if form["storage"] != "" && form["type"] != "simulator" {
+		args = append(args, "--storage="+form["storage"])
+		if form["storagesize"] != "" {
+			args = append(args, "--storage-size="+form["storagesize"])
+		}
 	}
 	if form["expires"] != "" {
 		args = append(args, "--expires="+form["expires"])
@@ -569,9 +598,10 @@ type runPlan struct {
 
 func (s *server) showRuns(w http.ResponseWriter, r *http.Request, form map[string]string, checked *runPlan, failed *Failure) {
 	var runs struct{ Runs []run }
+	var servers storage
 	var list listing
 	var builds struct{ Builds []build }
-	if err := errors.Join(s.get(r.Context(), &runs, "run", "--reports"), s.get(r.Context(), &list, "list"), s.get(r.Context(), &builds, "builds")); err != nil {
+	if err := errors.Join(s.get(r.Context(), &runs, "run", "--reports"), s.get(r.Context(), &servers, "ext", "list"), s.get(r.Context(), &list, "list"), s.get(r.Context(), &builds, "builds")); err != nil {
 		s.fail(w, err)
 		return
 	}
@@ -582,11 +612,11 @@ func (s *server) showRuns(w http.ResponseWriter, r *http.Request, form map[strin
 		}
 	}
 	s.render(w, "runs", page{Title: "Runs", Section: "runs", Form: form, Error: failed,
-		Data: map[string]any{"Runs": runs.Runs, "Templates": kvmTemplates(list.Templates), "Builds": names, "Plan": checked}})
+		Data: map[string]any{"Runs": runs.Runs, "Templates": kvmTemplates(list.Templates), "Builds": names, "Servers": servers.Servers, "Plan": checked}})
 }
 
 func (s *server) startRun(w http.ResponseWriter, r *http.Request) {
-	form := formOf(r, "name", "source", "repo", "ref", "flags", "ci", "build", "type", "template", "hosts", "servers", "zone", "tests", "all", "tags", "timeout", "keep")
+	form := formOf(r, "name", "source", "repo", "ref", "flags", "ci", "build", "type", "template", "hosts", "servers", "zone", "tests", "all", "tags", "timeout", "keep", "storage", "storagesize")
 	args := []string{"run", "--name=" + form["name"], "--type=" + form["type"]}
 	if form["source"] == "old" {
 		args = append(args, "--build="+form["build"])
@@ -604,6 +634,12 @@ func (s *server) startRun(w http.ResponseWriter, r *http.Request) {
 		fallthrough
 	default:
 		args = append(args, "--template="+form["template"])
+	}
+	if form["storage"] != "" && form["type"] != "simulator" {
+		args = append(args, "--storage="+form["storage"])
+		if form["storagesize"] != "" {
+			args = append(args, "--storage-size="+form["storagesize"])
+		}
 	}
 	args = append(args, "--tags="+form["tags"], "--timeout="+form["timeout"])
 	if form["keep"] != "" {
@@ -644,6 +680,80 @@ func (s *server) run(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.fail(w, &Failure{Kind: "not_found", Message: fmt.Sprintf("There is no run %q.", r.PathValue("id"))})
+}
+
+func (s *server) storage(w http.ResponseWriter, r *http.Request) {
+	var all storage
+	if err := s.get(r.Context(), &all, "ext", "list"); err != nil {
+		s.fail(w, err)
+		return
+	}
+	list, err := s.list(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	envs := []string{}
+	for _, e := range list.Envs {
+		if e.Storage == "" && e.Hypervisor == "kvm" && e.Running() {
+			envs = append(envs, e.Name)
+		}
+	}
+	s.render(w, "storage", page{Title: "Storage", Section: "storage", Data: map[string]any{"Servers": all.Servers, "Extensions": all.Extensions, "Envs": envs}})
+}
+
+func (s *server) changeStorage(w http.ResponseWriter, r *http.Request) {
+	extension, action := r.PathValue("extension"), r.PathValue("action")
+	var all storage
+	if err := s.get(r.Context(), &all, "ext", "list"); err != nil {
+		s.fail(w, err)
+		return
+	}
+	options := []option{}
+	found := false
+	for _, e := range all.Extensions {
+		if e.Name != extension {
+			continue
+		}
+		switch {
+		case action == "create" && e.Create != nil:
+			options, found = *e.Create, true
+		case action == "connect" && e.Connect != nil:
+			options, found = *e.Connect, true
+		case action == "start", action == "stop", action == "remove", action == "attach":
+			found = true
+		}
+	}
+	if !found {
+		s.fail(w, invalid("%s has no action %q.", extension, action))
+		return
+	}
+	args := []string{extension, action, "--name=" + r.FormValue("name")}
+	for _, o := range options {
+		if value := strings.TrimSpace(r.FormValue("option-" + o.Name)); value != "" {
+			args = append(args, "--"+o.Name+"="+value)
+		}
+	}
+	if action == "attach" {
+		env := r.FormValue("env")
+		if !validName.MatchString(env) {
+			s.fail(w, invalid("%q is no name of an environment.", env))
+			return
+		}
+		if size := r.FormValue("storagesize"); size != "" {
+			args = append(args, "--storage-size="+size)
+		}
+		args = append(args, env)
+	}
+	if action == "connect" {
+		address := r.FormValue("address")
+		if !validName.MatchString(address) {
+			s.fail(w, invalid("%q is no address.", address))
+			return
+		}
+		args = append(args, address)
+	}
+	s.start(w, r, args...)
 }
 
 func (s *server) jobs(w http.ResponseWriter, r *http.Request) {

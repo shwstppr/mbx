@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -39,6 +40,8 @@ type Core struct {
 	nfsDir       string
 	templatesDir string
 	jobsDir      string
+	// extensionDirs are where extensions are
+	extensionDirs []string
 	// network is the one in the config file, for a new network
 	network netip.Prefix
 	store   state.Store
@@ -92,16 +95,17 @@ func New(cfg *config.Config, options Options) *Core {
 		options.Runner = infra.RouteChecker{Runner: options.Runner, Network: c.vmNetwork}
 	}
 	*c = Core{
-		root:         cfg.Root,
-		nfsDir:       cfg.NFSDir,
-		templatesDir: cfg.TemplatesDir,
-		jobsDir:      cfg.JobsDir,
-		network:      parseNetwork(cfg.Network),
-		store:        state.Store{Dir: cfg.BoxesDir},
-		libvirt:      infra.Libvirt{Runner: options.Runner, URI: cfg.LibvirtURI},
-		runner:       options.Runner,
-		progress:     &syncWriter{w: options.Progress},
-		prompts:      options.Prompts,
+		root:          cfg.Root,
+		nfsDir:        cfg.NFSDir,
+		templatesDir:  cfg.TemplatesDir,
+		jobsDir:       cfg.JobsDir,
+		extensionDirs: []string{filepath.Join(cfg.Root, "extensions"), cfg.ExtensionsDir},
+		network:       parseNetwork(cfg.Network),
+		store:         state.Store{Dir: cfg.BoxesDir},
+		libvirt:       infra.Libvirt{Runner: options.Runner, URI: cfg.LibvirtURI},
+		runner:        options.Runner,
+		progress:      &syncWriter{w: options.Progress},
+		prompts:       options.Prompts,
 
 		owner:            options.Owner,
 		command:          options.Command,

@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -194,5 +195,31 @@ func TestReadConfig(t *testing.T) {
 	if zone.Name != "DC" || len(config.Settings) < 20 || len(zone.PublicIPs) != 1 || zone.Pods[0].StartIP != "${pod_start}" ||
 		len(zone.PhysicalNetworks[0].Providers) != 3 || len(zone.Pods[0].Clusters[0].PrimaryStorages) != 2 || len(zone.SecondaryStores) != 1 {
 		t.Errorf("got %+v", config)
+	}
+}
+
+func TestPools(t *testing.T) {
+	requests := []url.Values{}
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.ParseForm()
+		requests = append(requests, r.Form)
+		w.WriteHeader(431)
+		fmt.Fprint(w, `{"createstoragepoolresponse": {"errorcode": 431, "errortext": "cannot use rbd://u:k/e+y==@mon/p"}}`)
+	}))
+	defer web.Close()
+	log := ""
+	client := NewClient(web.URL, func(format string, args ...any) { log += fmt.Sprintf(format, args...) })
+	pool := Storage{Name: "P", URL: "rbd://u:k/e+y==@mon/p", Provider: "Linstor", Scope: "zone", Tags: "t", Details: map[string]string{"resourceGroup": "g"}}
+	err := client.createPools([]Storage{pool}, "z", "p", "c")
+	if err == nil || strings.Contains(err.Error()+log, "k/e+y") {
+		t.Errorf("the key shows, or there is no error: %v, %q", err, log)
+	}
+	if len(requests) == 0 {
+		t.Fatal("no request")
+	}
+	for name, want := range map[string]string{"scope": "zone", "hypervisor": "KVM", "provider": "Linstor", "tags": "t", "url": pool.URL, "details[0].resourceGroup": "g", "clusterid": ""} {
+		if got := requests[0].Get(name); got != want {
+			t.Errorf("%s: got %q, want %q", name, got, want)
+		}
 	}
 }

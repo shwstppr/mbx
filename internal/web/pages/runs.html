@@ -22,6 +22,7 @@
 <label for="template" data-for="all-in-one standard">Template<select id="template" name="template">{{range .Data.Templates}}{{template "option" dict "value" . "text" . "now" $f.template}}{{end}}</select></label>
 <label for="hosts" data-for="standard">Hosts<select id="hosts" name="hosts">{{template "option" dict "value" "1" "text" "1" "now" $f.hosts}}{{template "option" dict "value" "2" "text" "2, for tests that migrate VMs" "now" $f.hosts}}</select></label>
 <label for="servers" data-for="standard">Management servers<select id="servers" name="servers">{{template "option" dict "value" "1" "text" "1" "now" $f.servers}}{{template "option" dict "value" "2" "text" "2" "now" $f.servers}}{{template "option" dict "value" "3" "text" "3" "now" $f.servers}}</select></label>
+{{template "servers" dict "servers" .Data.Servers "now" $f.storage "size" $f.storagesize}}
 <label for="zone" data-for="simulator">Zone <small>of setup/dev in CloudStack</small><input id="zone" name="zone" value="{{$f.zone}}"></label>
 <h2>Tests</h2>
 <label for="tests" class="wide">Files of test/integration <small>smoke tests need no directory</small><input id="tests" name="tests" value="{{$f.tests}}"></label>

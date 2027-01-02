@@ -52,6 +52,8 @@ Environment:
   --hostcount <1 or 2>   hosts of a standard environment (default: 2). Tests that
                       migrate VMs need two
   --mgmt-count <1 to 3>  its management servers (default: 1)
+  --storage <server>  primary storage, as for 'mbx deploy' (default: NFS)
+  --storage-size <GB> how much of that it gets
   --zone <name>       zone of a simulator (default: advdualzone)
 
 Tests, as for 'mbx test':
@@ -85,6 +87,8 @@ func (a *app) runCommand(ctx context.Context, args []string) error {
 	flags.IntVar(&o.Deploy.Hosts, "hostcount", 0, "")
 	flags.IntVar(&o.Deploy.Servers, "mgmt-count", 1, "")
 	flags.StringVar(&o.Deploy.Zone, "zone", "advdualzone", "")
+	flags.StringVar(&o.Deploy.Storage, "storage", "", "")
+	flags.IntVar(&o.Deploy.StorageGB, "storage-size", 0, "")
 	flags.BoolVar(&o.Test.All, "all", false, "")
 	flags.StringVar(&o.Test.Tags, "tags", "advanced", "")
 	flags.DurationVar(&o.Test.Limit, "timeout", 2*time.Hour, "")
@@ -127,6 +131,7 @@ func (a *app) runCommand(ctx context.Context, args []string) error {
 			o.Deploy.Hosts = 2
 		}
 	}
+	o.Deploy.Storage = storageOf(o.Deploy.Storage)
 	if build != "" {
 		if o.Deploy.Repo, err = a.core.FindBuild(build); err != nil {
 			return err

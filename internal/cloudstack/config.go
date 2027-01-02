@@ -105,6 +105,10 @@ type Storage struct {
 	Name     string `json:"name"`
 	URL      string `json:"url"`
 	Provider string `json:"provider"`
+	// Scope is cluster or zone. Without it, that is where it is in the file.
+	Scope   string            `json:"scope"`
+	Tags    string            `json:"tags"`
+	Details map[string]string `json:"details"`
 }
 
 // ReadConfig reads the description of a zone from a file.

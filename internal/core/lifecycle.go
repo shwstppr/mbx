@@ -41,6 +41,9 @@ func (c *Core) Start(ctx context.Context, name string) error {
 	if err := c.checkEnvNetwork(ctx, env); err != nil {
 		return err
 	}
+	if err := c.startStorageOf(ctx, env); err != nil {
+		return err
+	}
 	return c.eachVM(ctx, name, func(vm state.VM, defined, running bool) error {
 		if !defined {
 			return fmt.Errorf("%w: VM %s", errkind.ErrNotFound, vm.Name)
@@ -72,6 +75,8 @@ type Destruction struct {
 	Env     string `json:"env"`
 	VMs     []VM   `json:"vms"`
 	Storage string `json:"storage,omitempty"`
+	// Server is the storage server where it has something.
+	Server string `json:"server,omitempty"`
 }
 
 // PlanDestroy changes nothing.
@@ -81,6 +86,7 @@ func (c *Core) PlanDestroy(ctx context.Context, name string) (Destruction, error
 	if err != nil {
 		return plan, err
 	}
+	plan.Server = env.Storage
 	defined, err := c.vms(ctx, env)
 	if err != nil {
 		return plan, err
@@ -129,6 +135,12 @@ func (c *Core) destroy(ctx context.Context, name string) error {
 	}
 	if env.Hypervisor != "simulator" {
 		if err := c.libvirt.RemovePool(ctx, name); err != nil {
+			return err
+		}
+	}
+	if env.Storage != "" {
+		// Now nothing uses it any more
+		if err := c.cleanStorage(ctx, env); err != nil {
 			return err
 		}
 	}

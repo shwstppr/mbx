@@ -621,6 +621,22 @@ tests and writes a report. Then it destroys the environment, also when something
 as `report.md` and `report.json`, with the output of the tests and the logs of all VMs. If
 it was stopped before it ended, the logs of the VMs are not in it.
 
+### Other primary storage
+
+Environments use NFS of this machine as primary storage. Extensions add other storage, on a
+server that environments share:
+
+    mbx ext list                              # the extensions and servers
+    mbx <extension> create                    # makes a server in a VM
+    mbx <extension> connect <address>         # or uses one that you have
+    mbx deploy mytest --storage <server>      # also for mbx run
+    mbx <extension> attach <environment>      # for one that runs already
+
+`mbx <extension> help` has the options, such as the disk size of a server, and
+`--storage-size` how much an environment gets. Disks take only the space that is written to
+them. Each environment gets its own part of the server, which `mbx destroy` removes. Secondary
+storage stays on NFS. [docs/extensions.md](docs/extensions.md) tells how to write one.
+
 ### Web pages
 
 `mbx-web` shows environments, builds, jobs with their live logs, reserved addresses and

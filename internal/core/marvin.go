@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/shapeblue/mbx/internal/ext"
 	"github.com/shapeblue/mbx/internal/state"
 )
 
@@ -54,7 +55,7 @@ type nfsExport struct {
 }
 
 // writeMarvinConfig writes the file that Marvin and mbx launch read.
-func (c *Core) writeMarvinConfig(env state.Env, net network, hosts []string, storage nfsExport) error {
+func (c *Core) writeMarvinConfig(env state.Env, net network, hosts []string, storage nfsExport, pools []ext.Pool) error {
 	template, err := os.ReadFile(filepath.Join(c.root, "marvin", env.Hypervisor+".cfg"))
 	if err != nil {
 		return err
@@ -63,7 +64,18 @@ func (c *Core) writeMarvinConfig(env state.Env, net network, hosts []string, sto
 	if err != nil {
 		return fmt.Errorf("making the Marvin config: %w", err)
 	}
-	return state.WriteJSON(c.store.Path(env.Name, "marvin.cfg"), config)
+	path := c.store.Path(env.Name, "marvin.cfg")
+	if pools == nil {
+		return state.WriteJSON(path, config)
+	}
+	for _, zone := range children(config, "zones") {
+		for _, pod := range children(zone, "pods") {
+			for _, cluster := range children(pod, "clusters") {
+				cluster["primaryStorages"] = pools
+			}
+		}
+	}
+	return state.WriteSecret(path, config) // the pools can have keys
 }
 
 func marvinConfig(template string, net network, hosts []string, storage nfsExport) (map[string]any, error) {

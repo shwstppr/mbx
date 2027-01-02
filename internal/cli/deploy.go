@@ -57,6 +57,9 @@ Options:
                               share the database of the first one (default: 1)
   --mgmt-template <template>  (default: ` + defaultTemplate + `)
   --host-template <template>  (default: ` + defaultTemplate + `)
+  --storage <server>          primary storage on a server of an extension, such as Ceph, see
+                              'mbx ext list' (default: NFS of this machine)
+  --storage-size <GB>         how much of that it gets, see 'mbx <extension> help'
   --expires <time>            how long to keep it, such as 8h or 3d, or never. After that
                               'mbx cleanup' destroys it (default: never, and for agents
                               24 hours)
@@ -83,6 +86,8 @@ func (a *app) deploy(ctx context.Context, args []string) error {
 	dryRun := flags.Bool("dry-run", false, "")
 	flags.StringVar(&o.Zone, "zone", "advdualzone", "")
 	flags.StringVar(&o.HostRepo, "host-repo", "", "")
+	flags.StringVar(&o.Storage, "storage", "", "")
+	flags.IntVar(&o.StorageGB, "storage-size", 0, "")
 	flags.IntVar(&o.Servers, "mgmt-count", 1, "")
 	flags.IntVar(&o.Hosts, "hostcount", 0, "")
 	flags.StringVar((*string)(&o.Type), "type", string(core.Standard), "")
@@ -101,6 +106,7 @@ func (a *app) deploy(ctx context.Context, args []string) error {
 	if err := setLifetime(&o, *expires); err != nil {
 		return err
 	}
+	o.Storage = storageOf(o.Storage)
 	switch {
 	case build != "" && o.Repo != "":
 		return fmt.Errorf("%w: give a repo or --build, not both", errkind.ErrUsage)
@@ -116,8 +122,8 @@ func (a *app) deploy(ctx context.Context, args []string) error {
 		}
 	}
 	if !core.IsKVM(o.HostTemplate) && o.Type == core.Standard {
-		if o.Servers != 1 || *dryRun || *expires != "" {
-			return fmt.Errorf("%w: only KVM environments can have more management servers, an expiry or a dry run", errkind.ErrUsage)
+		if o.Servers != 1 || *dryRun || *expires != "" || o.Storage != "" {
+			return fmt.Errorf("%w: only KVM environments can have more management servers, other storage, an expiry or a dry run", errkind.ErrUsage)
 		}
 		if o.Repo == "" {
 			o.Repo = guest.EL.Repo
@@ -128,6 +134,14 @@ func (a *app) deploy(ctx context.Context, args []string) error {
 		return a.planDeploy(ctx, o)
 	}
 	return a.runDeploy(ctx, o)
+}
+
+// storageOf lets people name the default.
+func storageOf(name string) string {
+	if name == "nfs" {
+		return ""
+	}
+	return name
 }
 
 // setLifetime reads --expires, which can be empty.

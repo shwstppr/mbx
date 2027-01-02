@@ -63,6 +63,9 @@ func (a *app) destroy(ctx context.Context, args []string) error {
 	if plan.Storage != "" {
 		fmt.Fprintf(a.stdout, "  storage %s\n", plan.Storage)
 	}
+	if plan.Server != "" {
+		fmt.Fprintf(a.stdout, "  what it has on storage server %s\n", plan.Server)
+	}
 	return nil
 }
 

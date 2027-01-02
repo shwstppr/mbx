@@ -56,6 +56,8 @@ type Env struct {
 	// Slot is the number that the environment's IP ranges and VLANs come from.
 	Slot       int    `json:"slot"`
 	Hypervisor string `json:"hypervisor"`
+	// Storage is the storage server of its primary storage. Without it that is NFS.
+	Storage string `json:"storage,omitempty"`
 	// Status is empty for environments made by mbx-legacy.
 	Status string `json:"status,omitempty"`
 	// Repo is where its packages came from.
@@ -360,7 +362,18 @@ func WriteJSON(path string, value any) error {
 	return writeFile(path, append(data, '\n'))
 }
 
-func writeFile(path string, data []byte) error {
+// WriteSecret does the same for a file that only its owner can read.
+func WriteSecret(path string, value any) error {
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileMode(path, append(data, '\n'), 0o600)
+}
+
+func writeFile(path string, data []byte) error { return writeFileMode(path, data, 0o664) }
+
+func writeFileMode(path string, data []byte, mode fs.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
 	if err != nil {
 		return err
@@ -373,7 +386,7 @@ func writeFile(path string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Chmod(tmp.Name(), 0o664); err != nil {
+	if err := os.Chmod(tmp.Name(), mode); err != nil {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)

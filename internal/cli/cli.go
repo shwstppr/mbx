@@ -87,6 +87,7 @@ Commands:
   destroy    destroy an environment
   expire     set how long an environment is kept
   cleanup    destroy the environments that have expired
+  ext        list extensions for storage such as Ceph, see 'mbx ext help'
   ip         reserve IP addresses for your own servers, see 'mbx ip help'
   network    show or change the network of the VMs, see 'mbx network help'
   job        list, follow and cancel background jobs, see 'mbx job help'
@@ -126,6 +127,7 @@ var commands = map[string]func(a *app, ctx context.Context, args []string) error
 	"destroy": (*app).destroy,
 	"ssh":     (*app).ssh,
 	"ip":      (*app).ip,
+	"ext":     (*app).ext,
 	"network": (*app).network,
 	"job":     (*app).job,
 	"expire":  (*app).expire,
@@ -175,9 +177,6 @@ func (a *app) run(ctx context.Context, args []string, background bool) error {
 	command := args[0]
 	legacy := slices.Contains(legacyCommands, command)
 	run, ported := commands[command]
-	if !legacy && !ported {
-		return fmt.Errorf("%w: unknown command %q, run 'mbx help' to see the commands", errkind.ErrUsage, command)
-	}
 	if background && slices.Contains(foregroundCommands, command) {
 		return fmt.Errorf("%w: %s cannot run in the background", errkind.ErrUsage, command)
 	}
@@ -191,6 +190,9 @@ func (a *app) run(ctx context.Context, args []string, background bool) error {
 	}
 	a.core = core.New(a.cfg, core.Options{Runner: infra.Exec{}, Progress: a.progress(), Prompts: !a.json, Owner: a.owner, Command: jobs.Redact(args)})
 	a.jobs = jobs.Store{Dir: a.cfg.JobsDir}
+	if !legacy && !ported && !a.core.HasExtension(command) {
+		return fmt.Errorf("%w: unknown command %q, run 'mbx help' to see the commands", errkind.ErrUsage, command)
+	}
 	if background {
 		return a.startJob(args)
 	}
@@ -198,8 +200,10 @@ func (a *app) run(ctx context.Context, args []string, background bool) error {
 	switch {
 	case ported:
 		return run(a, ctx, args[1:])
-	default:
+	case legacy:
 		return a.legacy(ctx, args)
+	default:
+		return a.extension(ctx, command, args[1:])
 	}
 }
 

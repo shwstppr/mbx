@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/shapeblue/mbx/internal/errkind"
+	"github.com/shapeblue/mbx/internal/ext"
 	"github.com/shapeblue/mbx/internal/guest"
 	"github.com/shapeblue/mbx/internal/infra"
 	"github.com/shapeblue/mbx/internal/state"
@@ -57,6 +58,10 @@ type DeployOptions struct {
 	// limit for agents, which Forever is an error for.
 	Lifetime time.Duration
 	Forever  bool
+	// Storage is the storage server for the primary storage. Without it that is NFS.
+	Storage string
+	// StorageGB is how much of it the environment gets. 0 is the default of the extension.
+	StorageGB int
 	// Zone is the name of the one that a simulator environment gets.
 	Zone string
 }
@@ -103,6 +108,12 @@ func (o DeployOptions) check() error {
 		return fmt.Errorf("%w: only 1 to 3 management servers are supported", errkind.ErrUsage)
 	case o.Type != Standard && o.Servers != 1:
 		return fmt.Errorf("%w: only standard environments can have more management servers", errkind.ErrUsage)
+	case o.StorageGB < 0 || o.StorageGB > maxDiskGB:
+		return fmt.Errorf("%w: the storage size must be 1 to %d GB", errkind.ErrUsage, maxDiskGB)
+	case o.StorageGB > 0 && o.Storage == "":
+		return fmt.Errorf("%w: NFS has no storage size, it uses the disk of this machine", errkind.ErrUsage)
+	case o.Type == Simulator && o.Storage != "":
+		return fmt.Errorf("%w: a simulator has no real storage", errkind.ErrUsage)
 	case !IsKVM(o.HostTemplate):
 		return fmt.Errorf("%w: template %q is not supported", errkind.ErrUsage, o.HostTemplate)
 	}
@@ -115,6 +126,8 @@ type machine struct {
 	template string
 	memoryGB int
 	source   packageSource
+	// diskGB is the size of an extra disk, or 0
+	diskGB int
 }
 
 // machines lists the VMs of the environment called env.
@@ -203,6 +216,11 @@ func (c *Core) prepareDeploy(ctx context.Context, options DeployOptions) (source
 	if err = options.check(); err != nil {
 		return
 	}
+	if options.Storage != "" {
+		if _, err = c.storageFor(ctx, options); err != nil {
+			return
+		}
+	}
 	sources = map[string]packageSource{}
 	for _, m := range options.machines("") {
 		if options.Type == Dev {
@@ -232,13 +250,23 @@ func (c *Core) prepareDeploy(ctx context.Context, options DeployOptions) (source
 		return
 	}
 	for _, m := range options.machines("") {
-		if running, ok := defined[m.template]; !ok {
-			err = errkind.WithFix(fmt.Errorf("%w: template %q", errkind.ErrNotFound, m.template), "see the templates with 'mbx list', and get one with 'mbx init "+m.template+"'")
-		} else if running {
-			err = errkind.WithFix(fmt.Errorf("%w: template %s is running", errkind.ErrConflict, m.template), "stop it first")
+		if err = checkTemplate(defined, m.template); err != nil {
+			return
 		}
 	}
 	return
+}
+
+// checkTemplate returns an error when no VM can be made from a template.
+func checkTemplate(defined map[string]bool, template string) error {
+	running, ok := defined[template]
+	switch {
+	case !ok:
+		return errkind.WithFix(fmt.Errorf("%w: template %q", errkind.ErrNotFound, template), "see the templates with 'mbx list', and get one with 'mbx init "+template+"'")
+	case running:
+		return errkind.WithFix(fmt.Errorf("%w: template %s is running", errkind.ErrConflict, template), "stop it first")
+	}
+	return nil
 }
 
 func now() *time.Time {
@@ -283,8 +311,14 @@ func (c *Core) Deploy(ctx context.Context, options DeployOptions) (env state.Env
 	if err != nil {
 		return env, err
 	}
+	var shared *storageServer
+	if options.Storage != "" {
+		if shared, err = c.readyStorage(ctx, options); err != nil {
+			return env, errkind.AtStep(err, "check the storage server")
+		}
+	}
 	var machines []machine
-	env = state.Env{Kind: "qa", Hypervisor: "kvm", Status: state.Deploying, Repo: options.Repo, HostRepo: options.HostRepo}
+	env = state.Env{Kind: "qa", Hypervisor: "kvm", Storage: options.Storage, Status: state.Deploying, Repo: options.Repo, HostRepo: options.HostRepo}
 	if options.Type == Dev {
 		env.Kind, env.Repo, env.HostRepo = "dev", "", ""
 	}
@@ -294,6 +328,15 @@ func (c *Core) Deploy(ctx context.Context, options DeployOptions) (env state.Env
 		for i, m := range machines {
 			machines[i].source = sources[strings.TrimPrefix(m.Name, env.Name)]
 			env.VMs = append(env.VMs, m.VM)
+			if shared != nil && shared.info.HostDisk && m.Has(state.Host) {
+				machines[i].diskGB = shared.sizeGB
+			}
+		}
+		if shared != nil {
+			// It can have been removed since it was checked
+			if _, err := c.storageFor(ctx, options); err != nil {
+				return err
+			}
 		}
 		env.Owner, env.Created, env.Expires = c.owner, now(), expires
 		for _, m := range options.machines(env.Name) {
@@ -313,6 +356,7 @@ func (c *Core) Deploy(ctx context.Context, options DeployOptions) (env state.Env
 	defer func() { err = c.deployed(&env, err) }()
 
 	c.warnAboutMemory(machines)
+	c.warnAboutDisks(machines)
 	if len(env.With(state.Storage)) == 0 {
 		for _, dir := range []string{"primary1", "primary2", "secondary"} {
 			if err := os.MkdirAll(filepath.Join(c.nfsDir, env.Name, dir), 0o775); err != nil {
@@ -362,7 +406,23 @@ func (c *Core) Deploy(ctx context.Context, options DeployOptions) (env state.Env
 			hosts = append(hosts, addresses[i])
 		}
 	}
-	return env, c.writeMarvinConfig(env, network{gateway: gateway, slot: env.Slot}, hosts, storage)
+	var pools []ext.Pool
+	if shared != nil {
+		kvmHosts := []ext.Host{}
+		for i, m := range machines {
+			if m.Has(state.Host) {
+				host := ext.Host{Name: m.Name, Address: addresses[i], OS: m.OS}
+				if m.diskGB > 0 {
+					host.Disk = "/dev/vdb"
+				}
+				kvmHosts = append(kvmHosts, host)
+			}
+		}
+		if pools, err = c.prepareStorage(ctx, shared, env.Name, kvmHosts); err != nil {
+			return env, errkind.AtStep(err, "prepare the storage")
+		}
+	}
+	return env, c.writeMarvinConfig(env, network{gateway: gateway, slot: env.Slot}, hosts, storage, pools)
 }
 
 // EnvFile returns the path of a file of an environment.
@@ -377,6 +437,9 @@ func (c *Core) createVM(ctx context.Context, env state.Env, m machine) error {
 	c.cloning.Lock()
 	err := c.libvirt.CloneVM(ctx, m.template, m.Name, disk, strconv.Itoa(m.memoryGB)+"G")
 	c.cloning.Unlock()
+	if err == nil && m.diskGB > 0 {
+		err = c.libvirt.AddDisk(ctx, m.Name, c.store.Path(env.Name, m.Name+"-data.qcow2"), m.diskGB, false)
+	}
 	if err != nil {
 		return err
 	}

@@ -21,6 +21,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -132,5 +134,38 @@ func TestRunOptions(t *testing.T) {
 	_, plan, _ := call(t, "run", "--pr", "12", "--type", "simulator", "--all", "--dry-run", "--keep")
 	if fmt.Sprint(plan["builds"]) != "[simulator]" || plan["keep"] != true || plan["memory_gb"] != 4.0 {
 		t.Errorf("got %v", plan)
+	}
+}
+
+func TestExtensionCommands(t *testing.T) {
+	installation(t, "")
+	dir := filepath.Join(os.Getenv("MBX_ROOT"), "extensions")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	example, err := os.ReadFile("../../examples/extensions/example-nfs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "example-nfs"), example, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for args, want := range map[string]int{
+		"ext": exitOK, "ext nonsense": exitUsage, "example-nfs": exitOK, "example-nfs create --help": exitOK, "example-nfs nonsense": exitUsage,
+		"example-nfs connect": exitUsage, "example-nfs connect 1.2.3.4": exitUsage, "example-nfs create extra": exitUsage,
+		"example-nfs create --other x": exitUsage, "example-nfs remove": exitNotFound, "example-other create": exitUsage,
+	} {
+		var out, errOut bytes.Buffer
+		if code := Run(context.Background(), strings.Fields(args), &out, &errOut); code != want {
+			t.Errorf("%s: got code %d, %s", args, code, errOut.String())
+		}
+	}
+	_, listing, _ := call(t, "ext", "list")
+	if got := fmt.Sprint(listing["extensions"]); !strings.Contains(got, "example-nfs") || fmt.Sprint(listing["servers"]) != "[]" {
+		t.Errorf("got %v", listing)
+	}
+	_, history, _ := call(t, "history")
+	if got := fmt.Sprint(history); !strings.Contains(got, "remove") || strings.Contains(got, "nonsense") {
+		t.Errorf("history: %s", got)
 	}
 }

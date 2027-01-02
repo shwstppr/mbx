@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+"""An example of an mbx extension: a small NFS server as primary storage.
+
+mbx has NFS itself, so this is only to show how an extension works and to test that.
+docs/extensions.md describes the requests and answers.
+"""
+
+import json
+import socket
+import sys
+
+SERVER = """set -ex
+if command -v apt-get >/dev/null; then
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -q
+  apt-get install -y nfs-kernel-server
+  service=nfs-kernel-server
+else
+  yum install -y nfs-utils
+  service=nfs-server
+fi
+mkdir -p "$DIR"
+echo "$DIR *(rw,async,no_root_squash,no_subtree_check)" > /etc/exports.d/mbx.exports
+systemctl enable --now "$service"
+exportfs -ra
+echo "{\\"made_on\\": \\"$(hostname)\\"}" > "$MBX_RESULT"
+"""
+
+
+def check(server):
+    try:
+        socket.create_connection((server["address"], 2049), timeout=10).close()
+    except OSError as error:
+        return {"error": f"no NFS server answers on {server['address']}: {error}",
+                "fix": "see whether it runs, and is reachable from this machine"}
+    return {}
+
+
+def answer(action, request):
+    server, env = request.get("server", {}), request.get("env", {})
+    directory = server.get("data", {}).get("dir", "")
+    if action == "info":
+        return {
+            "format": 1,
+            "description": "an NFS server, as an example of an extension",
+            "create": [{"name": "dir", "description": "directory that it exports", "default": "/export/example"}],
+            "connect": [{"name": "dir", "description": "directory that it exports", "required": True}],
+            "guests": ["el8", "debian"],
+        }
+    if action == "create":
+        directory = request["options"]["dir"]
+        return {"memory_gb": 2, "data": {"dir": directory}, "script": "mkdir -p /etc/exports.d\n" + SERVER,
+                "variables": {"DIR": directory}}
+    if action == "connect":
+        return {"data": {"dir": request["options"]["dir"]}}
+    if action == "check":
+        return check(server)
+    path = f"{directory}/{env.get('name', '')}"
+    if action == "env":
+        if not server["created"]:
+            return {"data": {"path": directory}}  # all environments share it, as nothing may be made there
+        return {"data": {"path": path}, "script": 'mkdir -p "$DIR"', "variables": {"DIR": path}}
+    if action == "host":
+        return {}  # KVM hosts can use NFS already
+    if action == "pools":
+        return {"pools": [{"name": "Example1", "url": f"nfs://{server['address']}{env['data']['path']}"}]}
+    if action == "destroy":
+        if not server["created"]:
+            return {}
+        return {"script": 'rm -rf "$DIR"', "variables": {"DIR": path}}
+    return {"error": f"unknown action {action}"}
+
+
+if __name__ == "__main__":
+    json.dump(answer(sys.argv[1], json.load(sys.stdin)), sys.stdout)

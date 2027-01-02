@@ -212,6 +212,10 @@ func changes(args []string) bool {
 	case "job":
 		return sub == "cancel"
 	}
+	// What is not a command of mbx is an extension
+	if _, ported := commands[command]; !ported && !slices.Contains(legacyCommands, command) {
+		return slices.Contains([]string{"create", "connect", "attach", "remove", "start", "stop"}, sub)
+	}
 	return slices.Contains(changing, command)
 }
 

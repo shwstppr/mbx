@@ -49,6 +49,8 @@ type Config struct {
 	JobsDir string `toml:"jobs_dir"`
 	// NFSDir holds the storage of the environments, and the packages.
 	NFSDir string `toml:"nfs_dir"`
+	// ExtensionsDir has extensions of the user, beside those of mbx.
+	ExtensionsDir string `toml:"extensions_dir"`
 	// LibvirtURI is the libvirt connection that VMs run on.
 	LibvirtURI string `toml:"libvirt_uri"`
 	// Network is the /16 network that init makes for the VMs.
@@ -102,6 +104,9 @@ func Load() (*Config, error) {
 		path = filepath.Join(dir, "mbx", "config.toml")
 	}
 	cfg.UserFile = path
+	if cfg.ExtensionsDir == "" {
+		cfg.ExtensionsDir = filepath.Join(filepath.Dir(path), "extensions")
+	}
 	if err := cfg.read(path); err != nil && (explicit || !errors.Is(err, fs.ErrNotExist)) {
 		return nil, err
 	}
@@ -150,8 +155,8 @@ func (cfg *Config) read(path string) error {
 		return fmt.Errorf("config file %s: unknown setting %q", path, unknown[0].String())
 	}
 	for name, dir := range map[string]string{"boxes_dir": cfg.BoxesDir, "templates_dir": cfg.TemplatesDir,
-		"jobs_dir": cfg.JobsDir, "nfs_dir": cfg.NFSDir} {
-		if !filepath.IsAbs(dir) {
+		"jobs_dir": cfg.JobsDir, "nfs_dir": cfg.NFSDir, "extensions_dir": cfg.ExtensionsDir} {
+		if !filepath.IsAbs(dir) && (dir != "" || name != "extensions_dir") {
 			return fmt.Errorf("config file %s: %s must be an absolute path", path, name)
 		}
 	}

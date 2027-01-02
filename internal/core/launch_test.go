@@ -37,10 +37,12 @@ import (
 )
 
 type fakeZones struct {
-	url    string
-	config *cloudstack.Config
-	err    error
-	calls  []string
+	pools     []cloudstack.Storage
+	failPools error
+	url       string
+	config    *cloudstack.Config
+	err       error
+	calls     []string
 }
 
 func (f *fakeZones) WaitForAPI(context.Context, time.Duration) error {
@@ -175,4 +177,9 @@ func TestDownloadTemplateChecksums(t *testing.T) {
 	if downloads.Load() != 2 {
 		t.Errorf("downloaded %d times", downloads.Load())
 	}
+}
+
+func (z *fakeZones) AddPools(pools []cloudstack.Storage) (bool, error) {
+	z.pools = append(z.pools, pools...)
+	return z.failPools == nil, z.failPools
 }

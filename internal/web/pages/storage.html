@@ -1,0 +1,27 @@
+{{define "main"}}<h1>Storage</h1>
+<p>Environments use NFS of this machine as primary storage. Extensions add storage servers, which environments share. Choose one when you make an environment.</p>
+<div id="servers" data-live>{{if .Data.Servers}}<div class="table"><table><thead><tr><th>Server</th><th>Status</th><th>VM</th><th>Address</th><th>Used by</th><th></th></tr></thead>
+<tbody>{{range .Data.Servers}}<tr><td>{{.Name}}<br><small>{{.Extension}}{{with .Owner}}, by {{.}}{{end}}</small></td>
+<td><span class="state {{if eq .Status "ready"}}ok{{else if eq .Status "failed"}}failed{{else}}busy{{end}}">{{.Status}}</span></td>
+<td>{{if .VM}}{{.VM}}<br><small>{{.State}}</small>{{else}}not made by mbx{{end}}</td><td>{{or .Address "-"}}</td>
+<td>{{range .Envs}}<a href="/envs/{{.}}">{{.}}</a><br>{{else}}-{{end}}{{with .Leftovers}}<small>{{len .}} to clean up</small>{{end}}</td>
+<td><form class="actions" method="post" action="/storage/{{.Extension}}/start"><input type="hidden" name="name" value="{{.Name}}">
+{{if eq .Status "ready"}}<button>{{if eq .State "stopped"}}Start{{else}}Check{{end}}</button>{{if eq .State "running"}}<button formaction="/storage/{{.Extension}}/stop">Stop</button>{{end}}{{end}}
+{{if not .Envs}}<button class="danger" formaction="/storage/{{.Extension}}/remove">{{if .VM}}Remove with its data{{else}}Forget{{end}}</button>{{end}}</form></td></tr>{{end}}</tbody></table></div>
+{{else}}<p class="soft">There are no storage servers.</p>{{end}}</div>
+{{if and .Data.Servers .Data.Envs}}<h2>Add storage to an environment that runs</h2>
+<p class="soft">It gets its own part of the server, beside the storage that it has. Its VMs keep running.</p>
+{{range .Data.Servers}}{{if eq .Status "ready"}}<form class="row" method="post" action="/storage/{{.Extension}}/attach"><input type="hidden" name="name" value="{{.Name}}">
+<label for="env-{{.Name}}">{{.Name}} for<select id="env-{{.Name}}" name="env">{{range $.Data.Envs}}<option>{{.}}</option>{{end}}</select></label>
+<label for="size-{{.Name}}">Size in GB<input id="size-{{.Name}}" name="storagesize" type="number" min="1"></label><button>Add it</button></form>{{end}}{{end}}{{end}}
+{{range .Data.Extensions}}{{$e := .Name}}<h2>{{.Name}}</h2>
+{{if .Error}}<div class="notice error"><p>It cannot be used: {{.Error}}</p></div>{{else}}<p>{{.Description}}</p>
+{{if .Create}}<details><summary>Make a server</summary><form class="fields" method="post" action="/storage/{{$e}}/create">
+<label for="create-{{$e}}">Name<input id="create-{{$e}}" name="name" value="{{$e}}" required></label>{{template "options" dict "options" .Create "id" (print "create-" $e)}}
+<div class="wide"><button class="main">Make it</button></div></form></details>{{end}}
+{{if .Connect}}<details><summary>Use a server that exists</summary><form class="fields" method="post" action="/storage/{{$e}}/connect">
+<label for="connect-{{$e}}">Name<input id="connect-{{$e}}" name="name" value="{{$e}}" required></label>
+<label for="address-{{$e}}">Address<input id="address-{{$e}}" name="address" required></label>{{template "options" dict "options" .Connect "id" (print "connect-" $e)}}
+<div class="wide"><button class="main">Connect it</button></div></form></details>{{end}}{{end}}
+{{else}}<p class="soft">There are no extensions.</p>{{end}}{{end}}
+{{define "options"}}{{range .options}}<label for="{{$.id}}-{{.Name}}">{{.Name}} <small>{{.Description}}{{if .Secret}}: path of a file on this machine that has it{{end}}</small><input id="{{$.id}}-{{.Name}}" name="option-{{.Name}}" value="{{.Default}}"{{if .Required}} required{{end}}></label>{{end}}{{end}}

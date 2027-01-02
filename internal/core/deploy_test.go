@@ -48,6 +48,8 @@ type deployRunner struct {
 	cloning  atomic.Int32
 	running  string
 	metadata string
+	// results are what scripts on a server give back
+	results string
 }
 
 func (r *deployRunner) Output(_ context.Context, name string, args ...string) (string, error) {
@@ -68,6 +70,12 @@ func (r *deployRunner) Output(_ context.Context, name string, args ...string) (s
 		return "mbxt-kvm-el9\n" + r.running + "\n", nil
 	case strings.Contains(command, "net-dumpxml"):
 		return "<network><ip address='10.5.0.1' netmask='255.255.0.0'></ip></network>", nil
+	case name == "ping":
+		return "", errors.New("no answer")
+	case strings.Contains(command, "domiflist"):
+		return " vnet0  network  monkeynet  virtio  52:54:00:aa:bb:cc\n", nil
+	case name == "getent" && strings.Contains(command, serverPrefix):
+		return "10.5.0.2 x", nil
 	case name == "getent":
 		if i := strings.LastIndex(command, "-mgmt"); i >= 0 {
 			return "10.5.0.6" + string(command[i+5]-1) + " x", nil
@@ -94,6 +102,9 @@ func (r *deployRunner) Run(_ context.Context, command infra.Command) error {
 		if host, ok := strings.CutPrefix(arg, "root@"); ok {
 			r.scripts[strings.Split(host, ":")[0]] += line + "\n" + script
 		}
+	}
+	if strings.Contains(line, "cat /root/.mbx-result") {
+		io.WriteString(command.Output, r.results)
 	}
 	if strings.HasSuffix(line, "metadata.ini") {
 		io.WriteString(command.Output, r.metadata)

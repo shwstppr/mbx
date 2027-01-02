@@ -70,6 +70,8 @@ give `--keep`. Its result has the results of the tests and the directory with al
 
     mbx --json --background run --tag 4.22 --template mbxt-kvm-ubuntu24 test_vm_life_cycle
 
+- `mbx --json ext list` shows storage servers that `deploy --storage <server>` can use. You can use
+  those of others, and remove only your own.
 - `mbxt-kvm-el8` needs packages of `--distro el8`, and `mbxt-kvm-ubuntu24` of `debian`.
 - An all-in-one box has 12 GB of memory. A management server has 4 GB and a host 8 GB.
 - A simulator has no real hosts and needs no VM: build with `--distro simulator`, and

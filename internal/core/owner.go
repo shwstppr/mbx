@@ -116,6 +116,9 @@ func (c *Core) CheckVM(ctx context.Context, nameOrIP string) error {
 		return err
 	}
 	if env == nil {
+		if server, ok := c.serverOfVM(nameOrIP); ok {
+			return c.CheckOwner("storage server "+server.Name, server.Owner)
+		}
 		return fmt.Errorf("%w: %s is no running VM of an environment", errkind.ErrDenied, nameOrIP)
 	}
 	return c.checkEnv(*env, false)
@@ -192,17 +195,39 @@ func (c *Core) checkLimits(others []state.Env, name string, memoryGB int) error 
 		}
 		if IsAgent(env.Owner) {
 			count++
+		}
+	}
+	if count >= c.agentMaxEnvs {
+		return errkind.WithFix(fmt.Errorf("%w: agents have %d environment(s), and can have %d", errkind.ErrDenied, count, c.agentMaxEnvs), freeSomething)
+	}
+	servers, err := c.store.Servers()
+	if err != nil {
+		return err
+	}
+	return c.checkMemory(others, servers, memoryGB)
+}
+
+const freeSomething = "destroy an environment that is not needed any more"
+
+// checkMemory returns an error when agents would use too much with memoryGB more.
+func (c *Core) checkMemory(envs []state.Env, servers []state.Server, memoryGB int) error {
+	if !IsAgent(c.owner) {
+		return nil
+	}
+	for _, env := range envs {
+		if IsAgent(env.Owner) {
 			memoryGB += env.MemoryGB
 		}
 	}
-	var err error
-	switch {
-	case count >= c.agentMaxEnvs:
-		err = fmt.Errorf("%w: agents have %d environment(s), and can have %d", errkind.ErrDenied, count, c.agentMaxEnvs)
-	case memoryGB > c.agentMaxMemoryGB:
-		err = fmt.Errorf("%w: the environments of agents would use %d GB of memory, and can use %d GB", errkind.ErrDenied, memoryGB, c.agentMaxMemoryGB)
+	for _, server := range servers {
+		if IsAgent(server.Owner) {
+			memoryGB += server.MemoryGB
+		}
 	}
-	return errkind.WithFix(err, "destroy an environment that is not needed any more")
+	if memoryGB <= c.agentMaxMemoryGB {
+		return nil
+	}
+	return errkind.WithFix(fmt.Errorf("%w: what agents have would use %d GB of memory, and can use %d GB", errkind.ErrDenied, memoryGB, c.agentMaxMemoryGB), freeSomething)
 }
 
 // Expire changes how long an environment is kept, from now. Zero is for ever.
@@ -256,6 +281,9 @@ func (c *Core) Cleanup(ctx context.Context, dryRun bool) (Cleaned, error) {
 		default:
 			cleaned.InUse = append(cleaned.InUse, env.Name)
 		}
+	}
+	if !dryRun {
+		c.cleanLeftovers(ctx)
 	}
 	slices.Sort(cleaned.InUse)
 	return cleaned, errors.Join(errs...)
