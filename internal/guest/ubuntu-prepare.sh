@@ -24,6 +24,12 @@ for _ in $(seq 60); do
   sleep 2
 done
 
+# Without a MAC address of its own, the bridge takes the lowest one of its ports. Those
+# of the VMs of CloudStack can be lower, and then DHCP gives this VM another IP.
+mac=$(cat /sys/class/net/cloudbr0/brif/en*/../address | head -n 1)
+sed -i "s/^MACAddress=.*/MACAddress=$mac/" /etc/systemd/network/10-cloudbr0.netdev
+ip link set dev cloudbr0 address "$mac"
+
 hostnamectl set-hostname "$VM_NAME"
 sed -i "/ $VM_NAME\$/d" /etc/hosts
 echo "$VM_IP $VM_NAME" >> /etc/hosts
