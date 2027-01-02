@@ -207,6 +207,8 @@ func changes(args []string) bool {
 		return sub == "reserve" || sub == "release"
 	case "network":
 		return sub == "set"
+	case "approve":
+		return sub != ""
 	case "job":
 		return sub == "cancel"
 	}

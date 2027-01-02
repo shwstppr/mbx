@@ -13,6 +13,11 @@ Marvin tests on them. This file is for agents that use it. `mbx help` and
 2. **Change only what you made.** With `MBX_AGENT` set, mbx refuses the rest with exit
    code 5 (`denied`). Do not work around that: do not unset the variable, and do not use
    `virsh`, `docker` or `rm` on environments. Ask the person.
+   Environments of people can be open to you, which their owner decides. Exit code 6
+   (`approval_needed`) means that you must ask: tell the person what you want to do and
+   why, and give them the command in `fix`. They run it in their own terminal. After
+   that run exactly the same command again. An approval is for one run, unless they say
+   otherwise. Never approve a request yourself.
 3. **Destroy your environments when you are done.** There are limits for all agents
    together, by default 2 environments and 24 GB of memory.
 4. **Extend an environment that you still need.** Yours expire after 24 hours by default:
@@ -35,6 +40,7 @@ error has a `kind`, a `message` and often a `fix`:
 | 3 | `not_found` | look it up with `mbx --json list` |
 | 4 | `conflict` | the state does not allow it now, see `fix` |
 | 5 | `denied` | not for agents, or a limit: free something that is yours, or ask |
+| 6 | `approval_needed` | ask the person, see rule 2 |
 | 130 | `interrupted` | it was stopped |
 
 ## Long commands

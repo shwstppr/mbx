@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/shapeblue/mbx/internal/errkind"
 	"github.com/shapeblue/mbx/internal/state"
@@ -34,6 +35,11 @@ import (
 
 // agentPrefix is what the names of agents start with, as owners. No user can have it.
 const agentPrefix = "agent/"
+
+// plainWord needs no quotes in a shell.
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9@%+=:,./_-]+$`)
+
+func notPrintable(r rune) bool { return !unicode.IsPrint(r) }
 
 var validAgent = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
 
@@ -82,10 +88,15 @@ func (c *Core) CheckPerson(what string) error {
 
 // use checks that the caller may change an environment, and marks it as in use.
 func (c *Core) use(name string) (env state.Env, release func(), err error) {
+	return c.useFor(name, false)
+}
+
+// useFor does that too. Final is for what cannot be undone.
+func (c *Core) useFor(name string, final bool) (env state.Env, release func(), err error) {
 	if env, err = c.store.Get(name); err != nil {
 		return env, nil, err
 	}
-	if err = c.CheckOwner("environment "+name, env.Owner); err != nil {
+	if err = c.checkEnv(env, final); err != nil {
 		return env, nil, err
 	}
 	release, err = c.store.Use(name, false)
@@ -104,7 +115,7 @@ func (c *Core) CheckVM(ctx context.Context, nameOrIP string) error {
 	if env == nil {
 		return fmt.Errorf("%w: %s is no running VM of an environment", errkind.ErrDenied, nameOrIP)
 	}
-	return c.CheckOwner(nameOrIP, env.Owner)
+	return c.checkEnv(*env, false)
 }
 
 // envOf returns the environment that has a VM, or nil.
@@ -188,7 +199,7 @@ func (c *Core) checkLimits(others []state.Env, memoryGB int) error {
 
 // Expire changes how long an environment is kept, from now. Zero is for ever.
 func (c *Core) Expire(name string, lifetime time.Duration) (state.Env, error) {
-	env, release, err := c.use(name)
+	env, release, err := c.useFor(name, true)
 	if err != nil {
 		return env, err
 	}

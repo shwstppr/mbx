@@ -92,3 +92,24 @@ func TestChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestApprove(t *testing.T) {
+	installation(t, "")
+	old := onTerminal
+	defer func() { onTerminal = old }()
+	onTerminal = func() bool { return false }
+	if code, _, _ := call(t, "approve", "x"); code != exitDenied {
+		t.Errorf("without a terminal: got code %d", code)
+	}
+	onTerminal = func() bool { return true }
+	for args, want := range map[string]int{"approve": exitOK, "approve x": exitNotFound, "approve x --for never": exitUsage,
+		"approve --deny": exitUsage, "approve x --deny --for 1h": exitUsage} {
+		if code, result, _ := call(t, strings.Fields(args)...); code != want {
+			t.Errorf("%s: got code %d, %v", args, code, result)
+		}
+	}
+	t.Setenv("MBX_AGENT", "claude")
+	if code, _, _ := call(t, "approve", "x"); code != exitDenied {
+		t.Errorf("agent: got code %d", code)
+	}
+}

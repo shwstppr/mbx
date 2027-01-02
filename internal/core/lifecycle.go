@@ -99,7 +99,7 @@ func (c *Core) PlanDestroy(ctx context.Context, name string) (Destruction, error
 // Destroy removes an environment with its VMs and storage. When a step fails the
 // environment stays on the list, so that it can be called again.
 func (c *Core) Destroy(ctx context.Context, name string) error {
-	_, release, err := c.use(name)
+	_, release, err := c.useFor(name, true)
 	if err != nil {
 		return err
 	}

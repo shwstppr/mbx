@@ -30,6 +30,13 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
+// Values of AgentAccess.
+const (
+	AccessDeny  = "deny"
+	AccessAsk   = "ask"
+	AccessAllow = "allow"
+)
+
 // Config holds the settings of an mbx installation.
 type Config struct {
 	// Root is the mbx checkout. It is found, not configured.
@@ -49,6 +56,9 @@ type Config struct {
 	// AgentMaxEnvs and AgentMaxMemoryGB limit the environments of all agents together.
 	AgentMaxEnvs     int `toml:"agent_max_envs"`
 	AgentMaxMemoryGB int `toml:"agent_max_memory_gb"`
+	// AgentAccess is what agents can do with the environments of people, one of the Access
+	// values.
+	AgentAccess string `toml:"agent_access"`
 	// AgentExpiryHours is how long an environment of an agent can be kept, from now.
 	AgentExpiryHours int `toml:"agent_expiry_hours"`
 	// UserFile is the config file of the user, which may not exist. It is empty without a
@@ -74,6 +84,7 @@ func Load() (*Config, error) {
 		LibvirtURI:   "qemu:///system",
 		Network:      "172.20.0.0/16",
 
+		AgentAccess:      AccessDeny,
 		AgentMaxEnvs:     2,
 		AgentMaxMemoryGB: 24,
 		AgentExpiryHours: 24,
@@ -143,6 +154,9 @@ func (cfg *Config) read(path string) error {
 		if !filepath.IsAbs(dir) {
 			return fmt.Errorf("config file %s: %s must be an absolute path", path, name)
 		}
+	}
+	if cfg.AgentAccess != AccessDeny && cfg.AgentAccess != AccessAsk && cfg.AgentAccess != AccessAllow {
+		return fmt.Errorf("config file %s: agent_access must be deny, ask or allow", path)
 	}
 	if cfg.AgentMaxEnvs < 0 || cfg.AgentMaxMemoryGB < 0 || cfg.AgentExpiryHours < 1 {
 		return fmt.Errorf("config file %s: the limits of agents cannot be negative, and agent_expiry_hours must be at least 1", path)

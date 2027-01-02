@@ -57,7 +57,10 @@ type Core struct {
 	// pollInterval is shorter in tests
 	pollInterval time.Duration
 	// owner is who calls mbx
-	owner            string
+	owner string
+	// command is what was called, for a person to approve
+	command          []string
+	agentAccess      string
 	agentMaxEnvs     int
 	agentMaxMemoryGB int
 	agentExpiry      time.Duration
@@ -75,6 +78,8 @@ type Options struct {
 	Prompts  bool
 	// Owner is from OwnerOf.
 	Owner string
+	// Command is the command line, without secrets.
+	Command []string
 }
 
 // New returns a Core for an installation.
@@ -95,6 +100,8 @@ func New(cfg *config.Config, options Options) *Core {
 		prompts:      options.Prompts,
 
 		owner:            options.Owner,
+		command:          options.Command,
+		agentAccess:      cfg.AgentAccess,
 		agentMaxEnvs:     cfg.AgentMaxEnvs,
 		agentMaxMemoryGB: cfg.AgentMaxMemoryGB,
 		agentExpiry:      time.Duration(cfg.AgentExpiryHours) * time.Hour,

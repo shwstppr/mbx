@@ -30,6 +30,8 @@ var (
 	ErrConflict = errors.New("conflict")
 	// ErrDenied means that an agent may not do this.
 	ErrDenied = errors.New("not allowed")
+	// ErrApproval means that an agent may do this only after a person approves it.
+	ErrApproval = errors.New("approval needed")
 )
 
 // Detail tells more about an error than its message. Use AtStep and WithFix to add it.

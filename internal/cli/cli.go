@@ -47,6 +47,7 @@ const (
 	exitNotFound    = 3
 	exitConflict    = 4
 	exitDenied      = 5
+	exitApproval    = 6
 	exitInterrupted = 130
 )
 
@@ -60,6 +61,7 @@ var errorKinds = []struct {
 	{errkind.ErrNotFound, exitNotFound, "not_found"},
 	{errkind.ErrConflict, exitConflict, "conflict"},
 	{errkind.ErrDenied, exitDenied, "denied"},
+	{errkind.ErrApproval, exitApproval, "approval_needed"},
 	{context.Canceled, exitInterrupted, "interrupted"},
 }
 
@@ -86,6 +88,7 @@ Commands:
   ip         reserve IP addresses for your own servers, see 'mbx ip help'
   network    show or change the network of the VMs, see 'mbx network help'
   job        list, follow and cancel background jobs, see 'mbx job help'
+  approve    see and answer what AI agents ask for
   history    show who changed what with mbx
   help       show this help
 
@@ -94,7 +97,8 @@ Options:
   --background  run the command as a background job and print its ID
 
 Exit codes: 0 success, 1 failure, 2 wrong usage, 3 not found, 4 not possible in the
-current state, 5 not allowed for an agent, 130 interrupted
+current state, 5 not allowed for an agent, 6 a person must
+approve it first, 130 interrupted
 
 Agents must set MBX_AGENT to their name. They can then change only what is their own,
 see AGENTS.md.
@@ -123,10 +127,11 @@ var commands = map[string]func(a *app, ctx context.Context, args []string) error
 	"expire":  (*app).expire,
 	"cleanup": (*app).cleanup,
 	"history": (*app).history,
+	"approve": (*app).approve,
 }
 
 // foregroundCommands make no sense as a background job or with a JSON result.
-var foregroundCommands = []string{"ssh", "job", "history", "help"}
+var foregroundCommands = []string{"ssh", "job", "history", "approve", "help"}
 
 // execLegacy replaces this process with mbx-legacy. It returns only on failure.
 var execLegacy = func(root string, args []string) error {
@@ -180,7 +185,7 @@ func (a *app) run(ctx context.Context, args []string, background bool) error {
 	if a.owner, err = core.OwnerOf(os.Getenv(core.AgentVariable)); err != nil {
 		return err
 	}
-	a.core = core.New(a.cfg, core.Options{Runner: infra.Exec{}, Progress: a.progress(), Prompts: !a.json, Owner: a.owner})
+	a.core = core.New(a.cfg, core.Options{Runner: infra.Exec{}, Progress: a.progress(), Prompts: !a.json, Owner: a.owner, Command: jobs.Redact(args)})
 	a.jobs = jobs.Store{Dir: a.cfg.JobsDir}
 	if background {
 		return a.startJob(args)

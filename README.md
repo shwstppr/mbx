@@ -339,6 +339,7 @@ Settings can be changed in `~/.config/mbx/config.toml`, or the file named in
     nfs_dir = "/export/testing"
     libvirt_uri = "qemu:///system"
     network = "172.20.0.0/16"          # change it with `mbx network set`
+    agent_access = "deny"              # to your environments: deny, ask or allow
     agent_max_envs = 2                 # for all AI agents together
     agent_max_memory_gb = 24           # for all their environments together
     agent_expiry_hours = 24            # how long those are kept, unless extended
@@ -373,6 +374,7 @@ what kind it is:
 | 3 | `not_found` | there is no such environment, job or other item |
 | 4 | `conflict` | not possible in the current state |
 | 5 | `denied` | an agent may not do this |
+| 6 | `approval_needed` | an agent may do this only after a person approves it |
 | 130 | `interrupted` | the command was interrupted |
 
 Each document has the number of its format in `format`. An error has its `kind` and
@@ -397,7 +399,23 @@ of waiting for it.
 An agent that sets `MBX_AGENT` to its name can change only the environments, jobs and
 reserved addresses that it made itself, and not the network or the templates. Its
 environments expire, and there are limits for their number and memory. See
-[AGENTS.md](AGENTS.md), which is written for agents. This prevents mistakes, it is no
+[AGENTS.md](AGENTS.md), which is written for agents.
+
+`agent_access` in the config file says what agents can do with the environments of people,
+such as to log in to a management server or host, upgrade it or stop it:
+
+| Value | Meaning |
+|---|---|
+| `deny` | nothing, which is the default |
+| `ask` | what you approve |
+| `allow` | everything, but they still ask to destroy one or to change its expiry |
+
+    mbx approve                     # shows what agents ask for, with the whole command
+    mbx approve <ID>                # this command, once
+    mbx approve <ID> --for 2h       # all changes to that environment, but not to destroy it
+    mbx approve <ID> --deny
+
+Environments of other agents are never open to an agent. This prevents mistakes, it is no
 security: what runs as your user can do all that you can.
 
 #### Who did what, and for how long
