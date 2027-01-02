@@ -177,6 +177,12 @@ func (c *Core) PlanDeploy(ctx context.Context, options DeployOptions) (Plan, err
 	if err != nil {
 		return plan, err
 	}
+	return c.plan(options, repos)
+}
+
+// plan lists the VMs, and checks the expiry and limits.
+func (c *Core) plan(options DeployOptions, repos map[string]packageSource) (plan Plan, err error) {
+	plan.VMs = []PlannedVM{}
 	for _, m := range options.machines("") {
 		plan.VMs = append(plan.VMs, PlannedVM{options.Name + m.Name, m.Roles, m.template, m.memoryGB, repos[m.Name].repo})
 		plan.MemoryGB += m.memoryGB

@@ -65,6 +65,11 @@ The output of a job, also its JSON result, is in its log.
     mbx ssh <VM> tail -n 100 /var/log/cloudstack/management/management-server.log
     mbx --json destroy <name>
 
+Or all of it with one command, which destroys the environment after the report unless you
+give `--keep`. Its result has the results of the tests and the directory with all logs:
+
+    mbx --json --background run --tag 4.22 --template mbxt-kvm-ubuntu24 test_vm_life_cycle
+
 - `mbxt-kvm-el8` needs packages of `--distro el8`, and `mbxt-kvm-ubuntu24` of `debian`.
 - An all-in-one box has 12 GB of memory. A management server has 4 GB and a host 8 GB.
 - A simulator has no real hosts and needs no VM: build with `--distro simulator`, and

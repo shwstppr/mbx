@@ -26,12 +26,12 @@ import (
 
 // jobCommands can be started with the API. The others need a terminal or change the
 // access of agents.
-var jobCommands = []string{"package", "deploy", "dev", "launch", "test", "upgrade", "start", "stop", "destroy", "cleanup"}
+var jobCommands = []string{"package", "deploy", "dev", "launch", "test", "run", "upgrade", "start", "stop", "destroy", "cleanup"}
 
 // addAPI adds the API, which has the JSON documents of mbx as they are.
 func (s *server) addAPI(mux *http.ServeMux) {
 	for path, args := range map[string][]string{"envs": {"list"}, "builds": {"builds"}, "jobs": {"job", "list"},
-		"addresses": {"ip", "list"}, "history": {"history", "--last=200"}, "requests": {"approve"}, "network": {"network"}} {
+		"addresses": {"ip", "list"}, "history": {"history", "--last=200"}, "requests": {"approve"}, "runs": {"run", "--reports"}, "network": {"network"}} {
 		mux.HandleFunc("GET /api/"+path, func(w http.ResponseWriter, r *http.Request) { s.api(w, r, http.StatusOK, args...) })
 	}
 	mux.HandleFunc("GET /api/jobs/{id}", func(w http.ResponseWriter, r *http.Request) {

@@ -118,14 +118,16 @@ func (c *Core) Reports(name string) ([]PastReport, error) {
 	return reports, nil
 }
 
-// Test runs Marvin tests on a launched environment, one file after the other, as they
-// can disturb each other. Tests that fail are in the report, and are no error.
-func (c *Core) Test(ctx context.Context, name string, options TestOptions) (report TestReport, err error) {
+// maxBroken is after how many files in a row that cannot be run Test gives up.
+const maxBroken = 3
+
+// files checks the options, and returns the files to run, without those of All.
+func (options TestOptions) files() ([]string, error) {
 	files := []string{}
 	for _, test := range options.Tests {
 		test = strings.TrimSuffix(test, ".py")
 		if !validTest.MatchString(test) {
-			return report, fmt.Errorf("%w: invalid test %q", errkind.ErrUsage, test)
+			return nil, fmt.Errorf("%w: invalid test %q", errkind.ErrUsage, test)
 		}
 		if !strings.Contains(test, "/") {
 			test = "smoke/" + test
@@ -133,10 +135,20 @@ func (c *Core) Test(ctx context.Context, name string, options TestOptions) (repo
 		files = append(files, test)
 	}
 	if !validTags.MatchString(options.Tags) {
-		return report, fmt.Errorf("%w: invalid tags %q", errkind.ErrUsage, options.Tags)
+		return nil, fmt.Errorf("%w: invalid tags %q", errkind.ErrUsage, options.Tags)
 	}
 	if options.All == (len(files) > 0) {
-		return report, fmt.Errorf("%w: give the names of tests, or ask for all", errkind.ErrUsage)
+		return nil, fmt.Errorf("%w: give the names of tests, or ask for all", errkind.ErrUsage)
+	}
+	return files, nil
+}
+
+// Test runs Marvin tests on a launched environment, one file after the other, as they
+// can disturb each other. Tests that fail are in the report, and are no error.
+func (c *Core) Test(ctx context.Context, name string, options TestOptions) (report TestReport, err error) {
+	files, err := options.files()
+	if err != nil {
+		return report, err
 	}
 	env, release, err := c.use(name)
 	if err != nil {
@@ -203,14 +215,22 @@ func (c *Core) Test(ctx context.Context, name string, options TestOptions) (repo
 	if err := os.MkdirAll(report.Dir, 0o775); err != nil {
 		return report, err
 	}
+	broken := 0 // files in a row that could not be run
 	for i, file := range files {
 		c.logf("Running %s (%d of %d)", file, i+1, len(files))
 		cases, err := c.runTest(ctx, place, report.Dir, file, map[string]string{
 			"DIR": place.dir, "NOSE": place.nose, "CONFIG": place.config, "FILE": file, "TAGS": tags, "ZONE": zone,
 			"HYPERVISOR": hypervisor, "LIMIT": strconv.Itoa(int(options.Limit.Seconds())),
 		})
-		if err != nil {
-			return report, err
+		if ctx.Err() != nil {
+			return report, ctx.Err()
+		}
+		broken++
+		if err == nil {
+			broken = 0
+		} else {
+			// Such as a lost connection, which must not end a run of many hours
+			cases = []TestCase{{File: file, Name: filepath.Base(file), Result: TestFailed, Message: fmt.Sprintf("it could not be run: %v", err)}}
 		}
 		for _, test := range cases {
 			switch test.Result {
@@ -227,6 +247,9 @@ func (c *Core) Test(ctx context.Context, name string, options TestOptions) (repo
 		// After each file, as all of them can take hours
 		if err := state.WriteJSON(filepath.Join(report.Dir, "results.json"), report); err != nil {
 			return report, err
+		}
+		if broken == maxBroken {
+			return report, errkind.AtStep(fmt.Errorf("%d files in a row could not be run, so the rest was left out: %w", broken, err), "run tests")
 		}
 	}
 	return report, nil

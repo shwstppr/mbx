@@ -607,10 +607,24 @@ can run the following on KVM hosts (before launching the zone):
     yum install centos-release-qemu-ev
     yum install qemu-kvm-ev
 
+### All of it with one command
+
+`mbx run` builds a branch or PR, deploys and launches an environment with it, runs Marvin
+tests and writes a report. Then it destroys the environment, also when something failed:
+
+    mbx run --pr 1234 test_vm_life_cycle test_service_offerings
+    mbx --background run --tag 4.22 --type standard --template mbxt-kvm-ubuntu24 --all
+    mbx run --build 4.22 test_regions --keep     # a build that exists, and keep the environment
+    mbx run --reports                            # results of before
+
+`--dry-run` only checks it. The report is in `runs` in the `jobs_dir` of the config file,
+as `report.md` and `report.json`, with the output of the tests and the logs of all VMs. If
+it was stopped before it ended, the logs of the VMs are not in it.
+
 ### Web pages
 
 `mbx-web` shows environments, builds, jobs with their live logs, reserved addresses and
-the history in a browser, and can build, deploy, launch, test, upgrade and destroy. It is
+the history in a browser, and can build, deploy, launch, test, upgrade, destroy and do whole runs. It is
 optional and does all of it with the `mbx` command.
 
     mbx-web             # on port 8190, see 'mbx-web --help'

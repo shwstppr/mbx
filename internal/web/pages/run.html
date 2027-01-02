@@ -1,0 +1,13 @@
+{{define "main"}}{{$r := .Data}}<h1>{{.Title}}</h1>
+<div id="run" data-live>{{with $r.Error}}<div class="notice error"><p>{{.}}</p></div>{{end}}
+<dl>
+<dt>Result</dt><dd><span class="state {{if $r.Ended}}{{$r.Result}}{{else}}busy{{end}}">{{if $r.Ended}}{{$r.Result}}{{else}}not ended{{end}}</span>{{with $r.Tests}} {{.Passed}} passed, {{.Failed}} failed, {{.Skipped}} skipped{{end}}</dd>
+<dt>Started</dt><dd>{{time $r.Started}}{{with $r.Owner}} by {{.}}{{end}}{{if $r.Ended}}, took {{took $r.Started $r.Ended}}{{end}}</dd>
+{{range $r.Builds}}<dt>Build</dt><dd>{{.Repo}} {{if .PR}}PR {{.PR}}{{else}}{{.Ref}}{{end}} at <code>{{short .Commit}}</code>, {{.Version}} for {{.Distro}}</dd>{{end}}
+{{with $r.Env}}<dt>Environment</dt><dd>{{if or $r.Kept (not $r.Ended)}}<a href="/envs/{{.}}">{{.}}</a>{{else}}{{.}}, which was destroyed{{end}}</dd>{{end}}
+<dt>Report and logs</dt><dd><code>{{$r.Dir}}</code></dd>
+</dl>
+<h2>Steps</h2>
+<div class="table"><table><thead><tr><th>Step</th><th>Result</th><th>Time</th><th>Error</th></tr></thead>
+<tbody>{{range $r.Steps}}<tr><td>{{.Name}}</td><td><span class="state {{if .Error}}failed{{else}}ok{{end}}">{{if .Error}}failed{{else}}ok{{end}}</span></td><td class="nowrap">{{seconds .Seconds}}</td><td>{{.Error}}</td></tr>{{end}}</tbody></table></div>
+{{with $r.Tests}}<h2>Tests</h2>{{template "tests" .Tests}}{{end}}</div>{{end}}

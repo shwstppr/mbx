@@ -18,6 +18,8 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -111,5 +113,24 @@ func TestApprove(t *testing.T) {
 	t.Setenv("MBX_AGENT", "claude")
 	if code, _, _ := call(t, "approve", "x"); code != exitDenied {
 		t.Errorf("agent: got code %d", code)
+	}
+}
+
+func TestRunOptions(t *testing.T) {
+	installation(t, "")
+	for args, want := range map[string]int{
+		"run": exitUsage, "run test_a": exitUsage, "run --tag main": exitUsage, "run --tag main --pr 1 test_a": exitUsage,
+		"run --tag main --all test_a": exitUsage, "run --build 4.22 --all --dry-run": exitNotFound, "run --tag main --ci --all": exitUsage,
+		"run --tag main --type simulator --hostcount 2 --all": exitUsage, "run --tag main --all --timeout 0s": exitUsage,
+		"run --reports": exitOK, "run --reports --all": exitUsage, "run --help": exitOK,
+	} {
+		var out, errOut bytes.Buffer
+		if code := Run(context.Background(), strings.Fields(args), &out, &errOut); code != want {
+			t.Errorf("%s: got code %d, %s", args, code, errOut.String())
+		}
+	}
+	_, plan, _ := call(t, "run", "--pr", "12", "--type", "simulator", "--all", "--dry-run", "--keep")
+	if fmt.Sprint(plan["builds"]) != "[simulator]" || plan["keep"] != true || plan["memory_gb"] != 4.0 {
+		t.Errorf("got %v", plan)
 	}
 }

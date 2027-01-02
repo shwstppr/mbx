@@ -13,6 +13,7 @@
 <a href="/"{{if eq .Section "envs"}} aria-current="page"{{end}}>Environments</a>
 <a href="/new"{{if eq .Section "new"}} aria-current="page"{{end}}>New environment</a>
 <a href="/builds"{{if eq .Section "builds"}} aria-current="page"{{end}}>Builds</a>
+<a href="/runs"{{if eq .Section "runs"}} aria-current="page"{{end}}>Runs</a>
 <a href="/jobs"{{if eq .Section "jobs"}} aria-current="page"{{end}}>Jobs</a>
 <a href="/addresses"{{if eq .Section "addresses"}} aria-current="page"{{end}}>Addresses</a>
 <a href="/history"{{if eq .Section "history"}} aria-current="page"{{end}}>History</a>
@@ -29,5 +30,8 @@
 <td>{{if .ExitCode}}{{if .OK}}<span class="state succeeded">ok</span>{{else}}<span class="state failed" title="{{.Error}}">failed</span>{{end}}{{else}}<span class="state">not ended</span>{{end}}</td>
 <td><code>{{command .Command}}</code></td></tr>{{end}}</tbody>
 </table></div>{{else}}<p class="soft">Nothing yet.</p>{{end}}{{end}}
+{{define "option"}}<option value="{{.value}}"{{if eq .value .now}} selected{{end}}>{{.text}}</option>{{end}}
+{{define "tests"}}<div class="table"><table><thead><tr><th>Test</th><th>Result</th><th>Message</th></tr></thead><tbody>
+{{range .}}<tr><td>{{.Name}}<br><small>{{.File}}</small></td><td><span class="state {{.Result}}">{{.Result}}</span></td><td>{{.Message}}</td></tr>{{end}}</tbody></table></div>{{end}}
 {{define "expires"}}{{if .Expired}}expired{{else if .Expires}}{{time .Expires}}{{else}}never{{end}}{{end}}
 {{define "jobstate"}}<span class="state {{if eq .State "running"}}busy{{else}}{{.State}}{{end}}">{{.State}}</span>{{end}}

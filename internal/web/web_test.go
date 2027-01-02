@@ -77,8 +77,11 @@ func newFake() *fakeMbx {
 		"test qa1-a-1-kvm --reports":    `{"reports": [{"time": "2027-01-01T00:00:00Z", "passed": 1, "failed": 1, "tests": [{"name": "test_01", "result": "failed", "message": "oh"}]}]}`,
 		"destroy qa1-a-1-kvm --dry-run": `{"vms": [{"name": "vm1", "state": "running"}], "storage": "/x"}`,
 		"ip list":                       `{"reservations": [{"name": "minio", "ip": "1.2.3.5"}]}`,
-		"deploy":                        `{"vms": [{"name": "a-box1", "memory_gb": 12}], "memory_gb": 12}`,
-		"--background":                  `{"id": "j2"}`,
+		"run --reports": `{"runs": [{"name": "nightly", "result": "failed", "started": "2027-01-01T00:00:00Z", "ended": "2027-01-01T01:00:00Z", "dir": "/x/runs/r-1", "env": "qa9-gone",
+			"builds": [{"pr": "77", "distro": "debian", "commit": "0123456789"}], "steps": [{"name": "launch", "seconds": 61, "error": "<b>"}], "tests": {"passed": 3, "failed": 1, "tests": [{"name": "test_09", "result": "failed"}]}}]}`,
+		"run --name":   `{"vms": [{"name": "a"}], "memory_gb": 20, "builds": ["debian"]}`,
+		"deploy":       `{"vms": [{"name": "a-box1", "memory_gb": 12}], "memory_gb": 12}`,
+		"--background": `{"id": "j2"}`,
 	}}
 }
 
@@ -107,6 +110,8 @@ func TestPages(t *testing.T) {
 		"/envs/qa1-a-1-kvm/destroy": {"vm1", "storage /x", "Destroy it"},
 		"/new":                      {"mbxt-kvm-el8", "Build of 4.22", ">12<"},
 		"/builds":                   {"PR 12", "01234567"},
+		"/runs":                     {"nightly", "PR 77", "3 passed, 1 failed", "/runs/r-1", "Keep the environment", "mbxt-kvm-el8", "<option value=\"12\""},
+		"/runs/r-1":                 {"1m1s", "&lt;b&gt;", "test_09", "which was destroyed", "01234567"},
 		"/jobs":                     {"mbx test qa1-a-1-kvm x"},
 		"/jobs/j1":                  {"exit status 1", "/envs/qa1-a-1-kvm", "1m0s"},
 		"/addresses":                {"minio"},
@@ -131,7 +136,7 @@ func TestPages(t *testing.T) {
 }
 
 func TestEmptyInstallation(t *testing.T) {
-	for _, path := range []string{"/", "/new", "/builds", "/jobs", "/addresses", "/history"} {
+	for _, path := range []string{"/", "/new", "/builds", "/runs", "/jobs", "/addresses", "/history"} {
 		if w := do(t, &fakeMbx{}, "GET", path, nil); w.Code != http.StatusOK {
 			t.Errorf("%s: got code %d, %s", path, w.Code, w.Body)
 		}
@@ -146,11 +151,18 @@ func TestChanges(t *testing.T) {
 		{"/envs/a/rollback", "", "--background upgrade a --rollback"},
 		{"/envs/a/test", "tests=test_a, component/test_b", "--background test a test_a component/test_b"},
 		{"/envs/a/test", "all=1", "--background test a --all"},
+		{"/envs/a/test", "tests=test_a&tags=basic&timeout=1h", "--background test a --tags=basic --timeout=1h test_a"},
 		{"/envs/a/expire", "time=3d", "expire a 3d"},
 		{"/new", "name=a&type=all-in-one&template=mbxt-kvm-el8&build=4.22&expires=8h", "--background deploy a --type=all-in-one --host-template=mbxt-kvm-el8 --build=4.22 --expires=8h"},
 		{"/new", "name=a&type=standard&template=t&hosts=2&servers=1", "--background deploy a --type=standard --hostcount=2 --mgmt-count=1 --mgmt-template=t --host-template=t"},
-		{"/new", "name=a&type=simulator&template=t&build=x&simbuild=12", "--background deploy a --type=simulator --build=12"},
+		{"/new", "name=a&type=standard&template=t&hosttemplate=h&hosts=2&servers=1", "--background deploy a --type=standard --hostcount=2 --mgmt-count=1 --mgmt-template=t --host-template=h"},
+		{"/new", "name=a&type=simulator&template=t&build=x&simbuild=12&zone=z", "--background deploy a --type=simulator --zone=z --build=12"},
 		{"/builds", "repo=a/b&ref=12&distro=el8&flags=-T4", "--background package --repo=a/b --tag=12 --distro=el8 --flags=-T4"},
+		{"/builds", "repo=a/b&ref=12&distro=simulator&ci=1&cache=refresh", "--background package --repo=a/b --tag=12 --distro=simulator --ci --refresh-cache"},
+		{"/runs", "name=a&source=new&repo=a/b&ref=12&flags=-x&type=standard&template=t&hosts=2&servers=1&tests=test_a&tags=advanced&timeout=2h",
+			"--background run --name=a --type=standard --repo=a/b --tag=12 --flags=-x --hostcount=2 --mgmt-count=1 --template=t --tags=advanced --timeout=2h test_a"},
+		{"/runs", "name=a&source=old&build=4.22&ref=12&type=simulator&zone=z&all=1&tests=x&keep=1&tags=t&timeout=1h",
+			"--background run --name=a --type=simulator --build=4.22 --zone=z --tags=t --timeout=1h --keep --all"},
 		{"/jobs/j1/cancel", "", "job cancel j1"},
 		{"/addresses", "name=minio&mac=1:2", "ip reserve minio --mac=1:2"},
 		{"/addresses/minio/release", "", "ip release minio"},
@@ -166,13 +178,13 @@ func TestChanges(t *testing.T) {
 func TestBadInput(t *testing.T) {
 	for _, test := range []struct{ path, form string }{
 		{"/envs/--all/stop", ""}, {"/envs/a/test", "tests=--all"}, {"/envs/a/test", "tests="}, {"/envs/a/expire", "time=--x"},
-		{"/envs/a/upgrade", ""}, {"/new", "name=--dry-run"}, {"/new", "name=a&type=simulator"}, {"/builds", "repo=a"}, {"/addresses", "name=-x"},
+		{"/envs/a/upgrade", ""}, {"/new", "name=--dry-run"}, {"/new", "name=a&type=simulator"}, {"/builds", "repo=a"}, {"/runs", "name=a&tests=--all"}, {"/addresses", "name=-x"},
 	} {
 		mbx := newFake()
 		form, _ := url.ParseQuery(test.form)
 		w := do(t, mbx, "POST", test.path, form)
 		for _, call := range mbx.calls {
-			if call != "list" && call != "builds" && call != "ip list" {
+			if call != "list" && call != "builds" && call != "ip list" && call != "run --reports" {
 				t.Errorf("%s %s: called %q", test.path, test.form, call)
 			}
 		}
@@ -190,6 +202,12 @@ func TestDeployIsCheckedFirst(t *testing.T) {
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "stop it") || !strings.Contains(w.Body.String(), `value="a"`) ||
 		slices.ContainsFunc(mbx.calls, func(call string) bool { return strings.HasPrefix(call, "--background") }) {
 		t.Errorf("got code %d, %q, %s", w.Code, mbx.calls, w.Body)
+	}
+	run := url.Values{"name": {"a"}, "type": {"all-in-one"}, "all": {"1"}, "check": {"1"}}
+	mbx = newFake()
+	if w := do(t, mbx, "POST", "/runs", run); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "20 GB") ||
+		slices.ContainsFunc(mbx.calls, func(call string) bool { return strings.HasPrefix(call, "--background") }) {
+		t.Errorf("run: got code %d, %q, %s", w.Code, mbx.calls, w.Body)
 	}
 	form.Set("check", "1")
 	if w := do(t, newFake(), "POST", "/new", form); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "a-box1") {

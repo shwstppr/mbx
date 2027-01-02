@@ -188,7 +188,7 @@ func (a *app) log() history.Log {
 }
 
 // changing are the commands that go into the history.
-var changing = []string{"init", "package", "deploy", "launch", "test", "dev", "agentscp", "upgrade", "ssh",
+var changing = []string{"init", "package", "deploy", "launch", "test", "run", "dev", "agentscp", "upgrade", "ssh",
 	"start", "stop", "destroy", "expire", "cleanup"}
 
 // changes returns whether a command can change something.

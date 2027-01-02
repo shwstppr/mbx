@@ -38,6 +38,7 @@ type Core struct {
 	root         string
 	nfsDir       string
 	templatesDir string
+	jobsDir      string
 	// network is the one in the config file, for a new network
 	network netip.Prefix
 	store   state.Store
@@ -67,6 +68,8 @@ type Core struct {
 	// warnings is for those of work that runs at the same time
 	warnings     sync.Mutex
 	newZoneMaker func(url string) zoneMaker
+	// makeBuild is Package, and replaced in tests
+	makeBuild func(ctx context.Context, options PackageOptions) (*Build, error)
 	// releaseLease is replaced in tests
 	releaseLease func(server netip.Addr, lease infra.Lease) error
 }
@@ -92,6 +95,7 @@ func New(cfg *config.Config, options Options) *Core {
 		root:         cfg.Root,
 		nfsDir:       cfg.NFSDir,
 		templatesDir: cfg.TemplatesDir,
+		jobsDir:      cfg.JobsDir,
 		network:      parseNetwork(cfg.Network),
 		store:        state.Store{Dir: cfg.BoxesDir},
 		libvirt:      infra.Libvirt{Runner: options.Runner, URI: cfg.LibvirtURI},
@@ -107,6 +111,7 @@ func New(cfg *config.Config, options Options) *Core {
 		agentExpiry:      time.Duration(cfg.AgentExpiryHours) * time.Hour,
 	}
 	c.pollInterval = 3 * time.Second
+	c.makeBuild = c.Package
 	c.releaseLease = infra.ReleaseLease
 	c.newZoneMaker = func(url string) zoneMaker { return cloudstack.NewClient(url, c.logf) }
 	return c

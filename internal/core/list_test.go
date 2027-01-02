@@ -66,7 +66,7 @@ func newCore(t *testing.T, runner fakeRunner, envs map[string][]string) *Core {
 	if err := os.WriteFile(filepath.Join(dir, "boxes.list"), []byte(index), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return New(&config.Config{BoxesDir: dir, LibvirtURI: "test:///", NFSDir: t.TempDir()},
+	return New(&config.Config{BoxesDir: dir, LibvirtURI: "test:///", NFSDir: t.TempDir(), JobsDir: t.TempDir()},
 		Options{Runner: runner, Progress: io.Discard})
 }
 

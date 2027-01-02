@@ -77,6 +77,7 @@ Commands:
   deploy     create a QA environment: a management server and one or two hosts
   launch     launch the zone of a QA environment
   test       run Marvin tests on a launched environment
+  run        do all of it: build, deploy, launch, test, report and destroy
   dev        create a dev environment with a single host
   agentscp   copy KVM agent changes to a dev environment and restart the agent
   upgrade    upgrade the CloudStack packages of a running environment
@@ -117,6 +118,7 @@ var commands = map[string]func(a *app, ctx context.Context, args []string) error
 	"launch":  (*app).launch,
 	"upgrade": (*app).upgrade,
 	"test":    (*app).test,
+	"run":     (*app).runCommand,
 	"package": (*app).packageCommand,
 	"builds":  (*app).builds,
 	"start":   (*app).start,

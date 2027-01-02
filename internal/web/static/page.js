@@ -37,13 +37,15 @@
     setTimeout(again, 5000);
   }
 
-  // Fields that only some types of environment have
-  const type = document.getElementById('type');
-  if (type) {
-    const show = () => {
-      for (const field of document.querySelectorAll('[data-for]')) field.hidden = !field.dataset.for.split(' ').includes(type.value);
-    };
-    type.addEventListener('change', show);
-    show();
-  }
+  // Fields that depend on what is chosen in others. data-for has the values of the type,
+  // and data-source the one of the source.
+  const choices = { for: document.getElementById('type'), source: document.getElementById('source') };
+  const show = () => {
+    for (const field of document.querySelectorAll('[data-for], [data-source]')) {
+      field.hidden = Object.entries(choices).some(([name, select]) =>
+        select && field.dataset[name] && !field.dataset[name].split(' ').includes(select.value));
+    }
+  };
+  for (const select of Object.values(choices)) select?.addEventListener('change', show);
+  show();
 }

@@ -149,11 +149,19 @@ func (a *app) planDeploy(ctx context.Context, o core.DeployOptions) error {
 	if a.json {
 		return a.printJSON(plan)
 	}
+	a.printPlan(plan)
+	return nil
+}
+
+func (a *app) printPlan(plan core.Plan) {
 	fmt.Fprintf(a.stdout, "Would make %d VM(s), which can use %d GB of memory:\n", len(plan.VMs), plan.MemoryGB)
 	for _, vm := range plan.VMs {
-		fmt.Fprintf(a.stdout, "  %s from %s with %d GB, packages: %s\n", vm.Name, vm.Template, vm.MemoryGB, vm.Repo)
+		repo := vm.Repo
+		if repo == "" {
+			repo = "the ones of the build"
+		}
+		fmt.Fprintf(a.stdout, "  %s from %s with %d GB, packages: %s\n", vm.Name, vm.Template, vm.MemoryGB, repo)
 	}
-	return nil
 }
 
 func (a *app) dev(ctx context.Context, args []string) error {

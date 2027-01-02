@@ -1,0 +1,33 @@
+{{define "main"}}{{$f := .Form}}<h1>Runs</h1>
+<p>A run goes from a branch or PR to test results: it builds, deploys, launches, tests, saves a report with the logs, and destroys the environment.</p>
+<div id="runs" data-live>{{if .Data.Runs}}<div class="table"><table><thead><tr><th>Started</th><th>Name</th><th>Result</th><th>Tests</th><th>Time</th><th>Who</th></tr></thead>
+<tbody>{{range .Data.Runs}}<tr><td class="when"><a href="/runs/{{.ID}}">{{time .Started}}</a></td><td>{{.Name}}{{range .Builds}}<br><small>{{if .PR}}PR {{.PR}}{{else}}{{.Ref}}{{end}}, {{.Distro}}</small>{{end}}</td>
+<td><span class="state {{if .Ended}}{{.Result}}{{else}}busy{{end}}">{{if .Ended}}{{.Result}}{{else}}not ended{{end}}</span></td><td>{{with .Tests}}{{.Passed}} passed, {{.Failed}} failed, {{.Skipped}} skipped{{else}}-{{end}}</td><td class="nowrap">{{if .Ended}}{{took .Started .Ended}}{{else}}-{{end}}</td><td>{{or .Owner "-"}}</td></tr>{{end}}</tbody></table></div>
+{{else}}<p class="soft">There was none yet.</p>{{end}}</div>
+<h2>New run</h2>
+{{with .Data.Plan}}<div class="notice" role="status"><p>This works. {{if .Builds}}It would build for {{join .Builds}}, and{{else}}It would{{end}} make {{len .VMs}} VM(s), which can use {{.MemoryGB}} GB of memory. {{if .Keep}}The environment is kept.{{else}}The environment is destroyed after the report.{{end}}</p></div>{{end}}
+<form class="fields" method="post" action="/runs">
+<label for="name">Name<input id="name" name="name" value="{{$f.name}}" required maxlength="32"></label>
+<label for="source">Packages<select id="source" name="source">{{template "option" dict "value" "new" "text" "Build them" "now" $f.source}}{{template "option" dict "value" "old" "text" "Use a build that exists" "now" $f.source}}</select></label>
+<label for="build" data-source="old">Build<select id="build" name="build">{{range .Data.Builds}}{{template "option" dict "value" . "text" . "now" $f.build}}{{end}}</select></label>
+<label for="ref" data-source="new">Branch, tag, commit or PR number<input id="ref" name="ref" value="{{$f.ref}}"></label>
+<label for="repo" data-source="new">GitHub repository<input id="repo" name="repo" value="{{$f.repo}}"></label>
+<label for="flags" data-source="new">Maven flags<input id="flags" name="flags" value="{{$f.flags}}"></label>
+<label class="check" data-source="new" data-for="simulator"><input type="checkbox" name="ci" value="1"{{if $f.ci}} checked{{end}}> Take what the CI of CloudStack compiled</label>
+<h2>Environment</h2>
+<label for="type">Type<select id="type" name="type">
+{{template "option" dict "value" "all-in-one" "text" "All in one VM" "now" $f.type}}
+{{template "option" dict "value" "standard" "text" "Management servers and hosts" "now" $f.type}}
+{{template "option" dict "value" "simulator" "text" "Simulator, without real hosts" "now" $f.type}}</select></label>
+<label for="template" data-for="all-in-one standard">Template<select id="template" name="template">{{range .Data.Templates}}{{template "option" dict "value" . "text" . "now" $f.template}}{{end}}</select></label>
+<label for="hosts" data-for="standard">Hosts<select id="hosts" name="hosts">{{template "option" dict "value" "1" "text" "1" "now" $f.hosts}}{{template "option" dict "value" "2" "text" "2, for tests that migrate VMs" "now" $f.hosts}}</select></label>
+<label for="servers" data-for="standard">Management servers<select id="servers" name="servers">{{template "option" dict "value" "1" "text" "1" "now" $f.servers}}{{template "option" dict "value" "2" "text" "2" "now" $f.servers}}{{template "option" dict "value" "3" "text" "3" "now" $f.servers}}</select></label>
+<label for="zone" data-for="simulator">Zone <small>of setup/dev in CloudStack</small><input id="zone" name="zone" value="{{$f.zone}}"></label>
+<h2>Tests</h2>
+<label for="tests" class="wide">Files of test/integration <small>smoke tests need no directory</small><input id="tests" name="tests" value="{{$f.tests}}"></label>
+<label class="wide check"><input type="checkbox" name="all" value="1"{{if $f.all}} checked{{end}}> All smoke tests instead, which takes many hours</label>
+<label for="tags">Tags<input id="tags" name="tags" value="{{$f.tags}}" required></label>
+<label for="timeout">Limit for each file<input id="timeout" name="timeout" value="{{$f.timeout}}" required></label>
+<label class="wide check"><input type="checkbox" name="keep" value="1"{{if $f.keep}} checked{{end}}> Keep the environment after the report</label>
+<div class="wide actions"><button class="main">Start the run</button><button name="check" value="1">Only check</button></div>
+</form>{{end}}

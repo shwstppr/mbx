@@ -29,6 +29,7 @@ import (
 	"html/template"
 	"io"
 	"net/http"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -86,6 +87,18 @@ type (
 		Passed, Failed, Skipped int
 		Tests                   []struct{ File, Name, Result, Message string }
 	}
+	run struct {
+		Name, Result, Error, Owner, Env, Dir string
+		Started                              time.Time
+		Ended                                *time.Time
+		Kept                                 bool
+		Builds                               []build
+		Steps                                []struct {
+			Name, Error string
+			Seconds     float64
+		}
+		Tests *report
+	}
 	reservation struct{ Name, IP, MAC, Owner string }
 	action      struct {
 		Time     time.Time
@@ -127,6 +140,9 @@ func (b build) Name() string {
 	}
 	return b.Ref
 }
+
+// ID is the name of its directory.
+func (r run) ID() string { return path.Base(r.Dir) }
 
 // page is what every page gets.
 type page struct {
@@ -173,6 +189,9 @@ func New(mbx Mbx, key string, port int) http.Handler {
 	mux.HandleFunc("POST /new", s.deploy)
 	mux.HandleFunc("GET /builds", s.builds)
 	mux.HandleFunc("POST /builds", s.build)
+	mux.HandleFunc("GET /runs", s.runs)
+	mux.HandleFunc("POST /runs", s.startRun)
+	mux.HandleFunc("GET /runs/{id}", s.run)
 	mux.HandleFunc("GET /jobs", s.jobs)
 	mux.HandleFunc("GET /jobs/{id}", s.job)
 	mux.HandleFunc("GET /jobs/{id}/log", s.jobLog)
@@ -344,18 +363,17 @@ func (s *server) changeEnv(w http.ResponseWriter, r *http.Request) {
 		s.start(w, r, "upgrade", name, "--build="+r.FormValue("build"))
 	case "test":
 		args := []string{"test", name}
+		for _, option := range []string{"tags", "timeout"} {
+			if value := strings.TrimSpace(r.FormValue(option)); value != "" {
+				args = append(args, "--"+option+"="+value)
+			}
+		}
 		if r.FormValue("all") != "" {
 			args = append(args, "--all")
 		} else {
-			tests := strings.Fields(strings.ReplaceAll(r.FormValue("tests"), ",", " "))
-			for _, test := range tests {
-				if !validTests.MatchString(test) {
-					s.fail(w, invalid("%q is no name of a test.", test))
-					return
-				}
-			}
-			if len(tests) == 0 {
-				s.fail(w, invalid("Name at least one test."))
+			tests, failed := testsOf(r.FormValue("tests"))
+			if failed != nil {
+				s.fail(w, failed)
 				return
 			}
 			args = append(args, tests...)
@@ -375,6 +393,20 @@ func (s *server) changeEnv(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// testsOf returns the names of tests in a text.
+func testsOf(text string) ([]string, *Failure) {
+	tests := strings.Fields(strings.ReplaceAll(text, ",", " "))
+	for _, test := range tests {
+		if !validTests.MatchString(test) {
+			return nil, invalid("%q is no name of a test.", test)
+		}
+	}
+	if len(tests) == 0 {
+		return nil, invalid("Name at least one test, or choose all smoke tests.")
+	}
+	return tests, nil
 }
 
 func (s *server) confirmDestroy(w http.ResponseWriter, r *http.Request) {
@@ -405,8 +437,13 @@ func buildNames(builds []build, simulator bool) []string {
 	return names
 }
 
+// kvmTemplates returns the templates that the forms can use.
+func kvmTemplates(names []string) []string {
+	return slices.DeleteFunc(names, func(name string) bool { return !strings.HasPrefix(name, "mbxt-kvm-") })
+}
+
 func (s *server) newEnv(w http.ResponseWriter, r *http.Request) {
-	s.showNew(w, r, map[string]string{"type": "all-in-one", "hosts": "2", "servers": "1"}, nil, nil)
+	s.showNew(w, r, map[string]string{"type": "all-in-one", "hosts": "2", "servers": "1", "zone": "advdualzone"}, nil, nil)
 }
 
 // plan is what a dry run of deploy says.
@@ -426,9 +463,8 @@ func (s *server) showNew(w http.ResponseWriter, r *http.Request, form map[string
 		s.fail(w, err)
 		return
 	}
-	templates := slices.DeleteFunc(list.Templates, func(name string) bool { return !strings.HasPrefix(name, "mbxt-kvm-") })
 	s.render(w, "new", page{Title: "New environment", Section: "new", Form: form, Error: failed,
-		Data: map[string]any{"Templates": templates, "Builds": buildNames(builds.Builds, false), "SimulatorBuilds": buildNames(builds.Builds, true), "Plan": checked}})
+		Data: map[string]any{"Templates": kvmTemplates(list.Templates), "Builds": buildNames(builds.Builds, false), "SimulatorBuilds": buildNames(builds.Builds, true), "Plan": checked}})
 }
 
 // formOf returns the named fields of a form.
@@ -441,7 +477,7 @@ func formOf(r *http.Request, names ...string) map[string]string {
 }
 
 func (s *server) deploy(w http.ResponseWriter, r *http.Request) {
-	form := formOf(r, "name", "type", "template", "build", "simbuild", "hosts", "servers", "expires")
+	form := formOf(r, "name", "type", "template", "hosttemplate", "build", "simbuild", "zone", "hosts", "servers", "expires")
 	if !validName.MatchString(form["name"]) {
 		s.showNew(w, r, form, nil, invalid("Give it a name with only letters, digits and dashes."))
 		return
@@ -455,9 +491,13 @@ func (s *server) deploy(w http.ResponseWriter, r *http.Request) {
 			s.showNew(w, r, form, nil, &Failure{Kind: "usage", Message: "A simulator needs a build.", Fix: "make one under Builds, with distribution simulator"})
 			return
 		}
+		args = append(args, "--zone="+form["zone"])
 	case "standard":
-		args = append(args, "--hostcount="+form["hosts"], "--mgmt-count="+form["servers"], "--mgmt-template="+form["template"])
-		fallthrough
+		hostTemplate := form["hosttemplate"]
+		if hostTemplate == "" {
+			hostTemplate = form["template"]
+		}
+		args = append(args, "--hostcount="+form["hosts"], "--mgmt-count="+form["servers"], "--mgmt-template="+form["template"], "--host-template="+hostTemplate)
 	default:
 		args = append(args, "--host-template="+form["template"])
 	}
@@ -494,7 +534,7 @@ func (s *server) showBuilds(w http.ResponseWriter, r *http.Request, form map[str
 }
 
 func (s *server) build(w http.ResponseWriter, r *http.Request) {
-	form := formOf(r, "repo", "ref", "distro", "flags")
+	form := formOf(r, "repo", "ref", "distro", "flags", "ci", "cache")
 	if form["repo"] == "" || form["ref"] == "" {
 		s.showBuilds(w, r, form, invalid("Give a repository and a branch, tag, commit or PR number."))
 		return
@@ -503,7 +543,107 @@ func (s *server) build(w http.ResponseWriter, r *http.Request) {
 	if form["flags"] != "" {
 		args = append(args, "--flags="+form["flags"])
 	}
+	if form["ci"] != "" && form["distro"] == "simulator" {
+		args = append(args, "--ci")
+	}
+	switch form["cache"] {
+	case "refresh":
+		args = append(args, "--refresh-cache")
+	case "none":
+		args = append(args, "--no-cache")
+	}
 	s.start(w, r, args...)
+}
+
+func (s *server) runs(w http.ResponseWriter, r *http.Request) {
+	s.showRuns(w, r, map[string]string{"name": "run", "source": "new", "repo": "apache/cloudstack", "flags": "-DskipTests", "type": "all-in-one", "hosts": "2",
+		"servers": "1", "zone": "advdualzone", "tests": "test_service_offerings test_vm_life_cycle", "tags": "advanced", "timeout": "2h"}, nil, nil)
+}
+
+// runPlan is what a dry run of run says.
+type runPlan struct {
+	plan
+	Builds []string
+	Keep   bool
+}
+
+func (s *server) showRuns(w http.ResponseWriter, r *http.Request, form map[string]string, checked *runPlan, failed *Failure) {
+	var runs struct{ Runs []run }
+	var list listing
+	var builds struct{ Builds []build }
+	if err := errors.Join(s.get(r.Context(), &runs, "run", "--reports"), s.get(r.Context(), &list, "list"), s.get(r.Context(), &builds, "builds")); err != nil {
+		s.fail(w, err)
+		return
+	}
+	names := buildNames(builds.Builds, false)
+	for _, name := range buildNames(builds.Builds, true) {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	s.render(w, "runs", page{Title: "Runs", Section: "runs", Form: form, Error: failed,
+		Data: map[string]any{"Runs": runs.Runs, "Templates": kvmTemplates(list.Templates), "Builds": names, "Plan": checked}})
+}
+
+func (s *server) startRun(w http.ResponseWriter, r *http.Request) {
+	form := formOf(r, "name", "source", "repo", "ref", "flags", "ci", "build", "type", "template", "hosts", "servers", "zone", "tests", "all", "tags", "timeout", "keep")
+	args := []string{"run", "--name=" + form["name"], "--type=" + form["type"]}
+	if form["source"] == "old" {
+		args = append(args, "--build="+form["build"])
+	} else {
+		args = append(args, "--repo="+form["repo"], "--tag="+form["ref"], "--flags="+form["flags"])
+		if form["ci"] != "" && form["type"] == "simulator" {
+			args = append(args, "--ci")
+		}
+	}
+	switch form["type"] {
+	case "simulator":
+		args = append(args, "--zone="+form["zone"])
+	case "standard":
+		args = append(args, "--hostcount="+form["hosts"], "--mgmt-count="+form["servers"])
+		fallthrough
+	default:
+		args = append(args, "--template="+form["template"])
+	}
+	args = append(args, "--tags="+form["tags"], "--timeout="+form["timeout"])
+	if form["keep"] != "" {
+		args = append(args, "--keep")
+	}
+	if form["all"] != "" {
+		args = append(args, "--all")
+	} else {
+		tests, failed := testsOf(form["tests"])
+		if failed != nil {
+			s.showRuns(w, r, form, nil, failed)
+			return
+		}
+		args = append(args, tests...)
+	}
+	var checked runPlan
+	if err := s.get(r.Context(), &checked, append(slices.Clone(args), "--dry-run")...); err != nil {
+		s.showRuns(w, r, form, nil, failure(err))
+		return
+	}
+	if r.FormValue("check") != "" {
+		s.showRuns(w, r, form, &checked, nil)
+		return
+	}
+	s.start(w, r, args...)
+}
+
+func (s *server) run(w http.ResponseWriter, r *http.Request) {
+	var runs struct{ Runs []run }
+	if err := s.get(r.Context(), &runs, "run", "--reports"); err != nil {
+		s.fail(w, err)
+		return
+	}
+	for _, found := range runs.Runs {
+		if found.ID() == r.PathValue("id") {
+			s.render(w, "run", page{Title: "Run " + found.Name, Section: "runs", Data: found})
+			return
+		}
+	}
+	s.fail(w, &Failure{Kind: "not_found", Message: fmt.Sprintf("There is no run %q.", r.PathValue("id"))})
 }
 
 func (s *server) jobs(w http.ResponseWriter, r *http.Request) {
@@ -666,8 +806,9 @@ var functions = template.FuncMap{
 		}
 		return to.Sub(from).String()
 	},
-	"short": func(commit string) string { return commit[:min(8, len(commit))] },
-	"join":  func(words []string) string { return strings.Join(words, ", ") },
+	"seconds": func(n float64) string { return (time.Duration(n) * time.Second).String() },
+	"short":   func(commit string) string { return commit[:min(8, len(commit))] },
+	"join":    func(words []string) string { return strings.Join(words, ", ") },
 	// dict gives a part of a page several values
 	"dict": func(pairs ...any) map[string]any {
 		values := map[string]any{}
