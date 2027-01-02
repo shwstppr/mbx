@@ -1,0 +1,19 @@
+{{define "option"}}<option value="{{.value}}"{{if eq .value .now}} selected{{end}}>{{.text}}</option>{{end}}
+{{define "main"}}{{$f := .Form}}<h1>New environment</h1>
+{{with .Data.Plan}}<div class="notice" role="status"><p>This works. It would make {{len .VMs}} VM(s), which can use {{.MemoryGB}} GB of memory:</p>
+<ul>{{range .VMs}}<li>{{.Name}}: {{join .Roles}}, {{.MemoryGB}} GB, {{.Template}}, packages from {{.Repo}}</li>{{end}}</ul></div>{{end}}
+<form class="fields" method="post" action="/new">
+<label for="name">Name<input id="name" name="name" value="{{$f.name}}" required maxlength="32" pattern="[A-Za-z0-9]([A-Za-z0-9\-]*[A-Za-z0-9])?"></label>
+<label for="type">Type<select id="type" name="type">
+{{template "option" dict "value" "all-in-one" "text" "All in one VM" "now" $f.type}}
+{{template "option" dict "value" "standard" "text" "Management servers and hosts" "now" $f.type}}
+{{template "option" dict "value" "simulator" "text" "Simulator, without real hosts" "now" $f.type}}</select></label>
+<label for="template" data-for="all-in-one standard">Template<select id="template" name="template">{{range .Data.Templates}}{{template "option" dict "value" . "text" . "now" $f.template}}{{end}}</select></label>
+<label for="build" data-for="all-in-one standard">Packages<select id="build" name="build">{{template "option" dict "value" "" "text" "Released ones" "now" $f.build}}{{range .Data.Builds}}{{template "option" dict "value" . "text" (print "Build of " .) "now" $f.build}}{{end}}</select></label>
+<label for="simbuild" data-for="simulator">Simulator build<select id="simbuild" name="simbuild">{{range .Data.SimulatorBuilds}}{{template "option" dict "value" . "text" . "now" $f.simbuild}}{{end}}</select></label>
+<label for="hosts" data-for="standard">Hosts<select id="hosts" name="hosts">{{template "option" dict "value" "1" "text" "1" "now" $f.hosts}}{{template "option" dict "value" "2" "text" "2" "now" $f.hosts}}</select></label>
+<label for="servers" data-for="standard">Management servers<select id="servers" name="servers">{{template "option" dict "value" "1" "text" "1" "now" $f.servers}}{{template "option" dict "value" "2" "text" "2" "now" $f.servers}}{{template "option" dict "value" "3" "text" "3" "now" $f.servers}}</select></label>
+<label for="expires">Keep it for <small>such as 8h or 3d, empty for ever</small><input id="expires" name="expires" value="{{$f.expires}}"></label>
+<div class="wide actions"><button class="main">Deploy</button><button name="check" value="1">Only check</button></div>
+</form>
+<p class="soft">It is ready to launch after some minutes. Launching it then makes the zone.</p>{{end}}

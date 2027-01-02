@@ -1,0 +1,11 @@
+{{define "main"}}{{$j := .Data.Job}}<h1><code>{{command $j.Command}}</code></h1>
+<div id="status" data-live><dl>
+<dt>State</dt><dd>{{template "jobstate" $j}}{{with $j.Error}} <span class="soft">{{.}}</span>{{end}}</dd>
+<dt>Started</dt><dd>{{time $j.Started}}{{with $j.Owner}} by {{.}}{{end}}</dd>
+{{if ne $j.State "lost"}}<dt>Time</dt><dd>{{took $j.Started $j.Finished}}</dd>{{end}}
+{{with .Data.Env}}<dt>Environment</dt><dd><a href="/envs/{{.}}">{{.}}</a></dd>{{end}}
+</dl>
+{{if eq $j.State "running"}}<form method="post" action="/jobs/{{$j.ID}}/cancel"><p><button class="danger">Cancel it</button> <small>waits until it has cleaned up</small></p></form>{{end}}</div>
+<h2>Log</h2>
+<pre class="log" tabindex="0" data-log="/jobs/{{$j.ID}}/log?follow=1&amp;tail=2000"{{if eq $j.State "running"}} data-running="1"{{end}}>Loading…</pre>
+<p><a href="/jobs/{{$j.ID}}/log">The whole log as text</a></p>{{end}}

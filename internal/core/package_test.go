@@ -124,3 +124,23 @@ func TestPackage(t *testing.T) {
 		t.Error("the token is in a command line")
 	}
 }
+
+func TestBuilds(t *testing.T) {
+	core := newCore(t, nil, nil)
+	if builds, err := core.Builds(); err != nil || len(builds) != 0 {
+		t.Errorf("without any: got %v, %v", builds, err)
+	}
+	for dir, built := range map[string]string{"4.22/el8": "2027-01-01", "pr/12/debian": "2027-01-02", "x.building-1": "2027-01-03"} {
+		dir = filepath.Join(core.BuildsDir(), dir)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "build.json"), []byte(`{"built": "`+built+`T00:00:00Z"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	builds, err := core.Builds()
+	if err != nil || len(builds) != 2 || filepath.Base(builds[0].Dir) != "debian" || filepath.Base(builds[1].Dir) != "el8" {
+		t.Errorf("got %+v, %v", builds, err)
+	}
+}

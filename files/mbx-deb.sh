@@ -41,8 +41,11 @@ lib="$tree/usr/lib/mbx"
 install -d "$lib/bin" "$lib/files" "$lib/marvin" "$lib/templates/xmls" "$tree/usr/bin" "$tree/etc/mbx" \
   "$tree/usr/share/doc/mbx" "$tree/DEBIAN"
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags '-s -w' -o "$lib/bin/mbx" ./cmd/mbx
-chmod 755 "$lib/bin/mbx"
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags '-s -w' -o "$lib/bin/mbx-web" ./cmd/mbx-web
+chmod 755 "$lib"/bin/*
 ln -s ../lib/mbx/bin/mbx "$tree/usr/bin/mbx"
+ln -s ../lib/mbx/bin/mbx-web "$tree/usr/bin/mbx-web"
+install -D -m 644 files/mbx-web.service "$tree/usr/lib/systemd/user/mbx-web.service"
 install -m 644 monkeynet.xml "$lib/"
 install -m 644 marvin/*.cfg "$lib/marvin/"
 install -m 644 files/{build.sh,build-version.sh,apt-index.sh,smoketests.sh,result.py} "$lib/files/"

@@ -194,7 +194,7 @@ var changing = []string{"init", "package", "deploy", "launch", "test", "dev", "a
 // changes returns whether a command can change something.
 func changes(args []string) bool {
 	for _, arg := range args {
-		if slices.Contains([]string{"-h", "--help", "--dry-run", "--check"}, arg) && args[0] != "ssh" {
+		if slices.Contains([]string{"-h", "--help", "--dry-run", "--check", "--reports"}, arg) && args[0] != "ssh" {
 			return false
 		}
 	}

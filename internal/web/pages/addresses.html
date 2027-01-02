@@ -1,0 +1,11 @@
+{{define "main"}}<h1>Reserved addresses</h1>
+<p>For your own servers on the network of the VMs, such as Veeam or MinIO. mbx gives them to nothing else.</p>
+{{if .Data}}<div class="table"><table><thead><tr><th>Address</th><th>Name</th><th>MAC address</th><th>Owner</th><th></th></tr></thead>
+<tbody>{{range .Data}}<tr><td>{{.IP}}</td><td>{{.Name}}</td><td>{{or .MAC "set in the VM"}}</td><td>{{or .Owner "-"}}</td><td><form method="post" action="/addresses/{{.Name}}/release"><button>Release</button></form></td></tr>{{end}}</tbody></table></div>
+{{else}}<p class="soft">None are reserved.</p>{{end}}
+<h2>Reserve one</h2>
+<form class="fields" method="post" action="/addresses">
+<label for="name">Name<input id="name" name="name" value="{{.Form.name}}" required></label>
+<label for="ip">Address <small>empty for the first free one</small><input id="ip" name="ip" value="{{.Form.ip}}"></label>
+<label for="mac">MAC address <small>for a VM that uses DHCP</small><input id="mac" name="mac" value="{{.Form.mac}}"></label>
+<div class="wide"><button class="main">Reserve</button></div></form>{{end}}

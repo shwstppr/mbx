@@ -188,7 +188,7 @@ func (c *Core) PlanDeploy(ctx context.Context, options DeployOptions) (Plan, err
 	if err != nil {
 		return plan, err
 	}
-	return plan, c.checkLimits(others, plan.MemoryGB)
+	return plan, c.checkLimits(others, options.Name, plan.MemoryGB)
 }
 
 // prepareDeploy checks everything that Deploy needs. The packages are by the name of a
@@ -293,7 +293,7 @@ func (c *Core) Deploy(ctx context.Context, options DeployOptions) (env state.Env
 		for _, m := range options.machines(env.Name) {
 			env.MemoryGB += m.memoryGB
 		}
-		return c.checkLimits(others, env.MemoryGB)
+		return c.checkLimits(others, options.Name, env.MemoryGB)
 	})
 	if err != nil {
 		return env, err

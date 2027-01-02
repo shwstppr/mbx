@@ -36,6 +36,9 @@ import (
 // agentPrefix is what the names of agents start with, as owners. No user can have it.
 const agentPrefix = "agent/"
 
+// nameInEnv finds the name that was asked for in the one of an environment.
+var nameInEnv = regexp.MustCompile(`^(?:qa|dev)[0-9]+-(.+)-[0-9a-f]{8}-[a-z]+$`)
+
 // plainWord needs no quotes in a shell.
 var plainWord = regexp.MustCompile(`^[A-Za-z0-9@%+=:,./_-]+$`)
 
@@ -175,13 +178,18 @@ func (c *Core) expiryOf(options DeployOptions) (*time.Time, error) {
 	return c.expiry(lifetime)
 }
 
-// checkLimits returns an error when one more environment is too much for agents.
-func (c *Core) checkLimits(others []state.Env, memoryGB int) error {
+// checkLimits returns an error when an agent has an environment with that name already, or
+// when one more is too much for agents.
+func (c *Core) checkLimits(others []state.Env, name string, memoryGB int) error {
 	if !IsAgent(c.owner) {
 		return nil
 	}
 	count := 0
 	for _, env := range others {
+		// An agent can repeat a command when it did not see the end of it
+		if match := nameInEnv.FindStringSubmatch(env.Name); env.Owner == c.owner && match != nil && match[1] == name {
+			return errkind.WithFix(fmt.Errorf("%w: you have environment %s with that name, which is %s", errkind.ErrConflict, env.Name, env.Status), "use it, destroy it or choose another name")
+		}
 		if IsAgent(env.Owner) {
 			count++
 			memoryGB += env.MemoryGB

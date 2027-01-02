@@ -35,6 +35,8 @@ import (
 	"github.com/shapeblue/mbx/internal/guest"
 	"github.com/shapeblue/mbx/internal/infra"
 	"github.com/shapeblue/mbx/internal/state"
+	"io/fs"
+	"slices"
 )
 
 // builderImages has the image that builds the packages for each distribution. Images
@@ -132,6 +134,39 @@ func (c *Core) FindBuild(name string) (string, error) {
 		return "", fmt.Errorf("%w: no build of %s in %s, make one with 'mbx package --tag %s'", errkind.ErrNotFound, name, dir, name)
 	}
 	return dir, nil
+}
+
+// Builds returns the builds in BuildsDir, newest first.
+func (c *Core) Builds() ([]Build, error) {
+	builds := []Build{}
+	err := filepath.WalkDir(c.BuildsDir(), func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil // also when a build is replaced just now
+			}
+			return err
+		}
+		// The names of builds that are being made have a dot and a word at the end
+		if entry.IsDir() {
+			if name := entry.Name(); strings.Contains(name, ".building-") || strings.Contains(name, ".previous-") {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if entry.Name() != buildFile {
+			return nil
+		}
+		build := Build{}
+		data, err := os.ReadFile(path)
+		if err != nil || json.Unmarshal(data, &build) != nil {
+			return nil
+		}
+		build.Dir = filepath.Dir(path)
+		builds = append(builds, build)
+		return fs.SkipDir
+	})
+	slices.SortStableFunc(builds, func(a, b Build) int { return b.Built.Compare(a.Built) })
+	return builds, err
 }
 
 // BuildsDir is where packages go by default.

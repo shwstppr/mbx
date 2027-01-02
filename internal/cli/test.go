@@ -30,6 +30,7 @@ import (
 
 const testUsage = `Usage: mbx test <environment> <test>... [options]
        mbx test <environment> --all [options]
+       mbx test <environment> --reports
 
 Runs Marvin tests on a launched environment, one file after the other. A test is a file
 of test/integration in CloudStack without .py, such as component/test_regions. Those
@@ -38,6 +39,7 @@ environment. The exit code is 1 when a test fails.
 
 Options:
   --all             all smoke tests, which takes many hours
+  --reports         run nothing, and show the results of before
   --tags <tags>     which tests of the files to run (default: advanced)
   --timeout <time>  limit for each file, such as 90m (default: 2h)
 
@@ -53,6 +55,7 @@ func (a *app) test(ctx context.Context, args []string) error {
 	options := core.TestOptions{}
 	flags := flag.NewFlagSet("test", flag.ContinueOnError)
 	flags.BoolVar(&options.All, "all", false, "")
+	reports := flags.Bool("reports", false, "")
 	flags.StringVar(&options.Tags, "tags", "advanced", "")
 	flags.DurationVar(&options.Limit, "timeout", 2*time.Hour, "")
 	rest, err := parseRest(flags, args)
@@ -65,6 +68,12 @@ func (a *app) test(ctx context.Context, args []string) error {
 	}
 	if len(rest) == 0 {
 		return fmt.Errorf("%w: give an environment, see 'mbx test --help'", errkind.ErrUsage)
+	}
+	if *reports {
+		if len(rest) != 1 || options.All {
+			return fmt.Errorf("%w: --reports takes only an environment", errkind.ErrUsage)
+		}
+		return a.testReports(rest[0])
 	}
 	if options.Limit < time.Second {
 		return fmt.Errorf("%w: --timeout must be at least a second", errkind.ErrUsage)
@@ -88,4 +97,21 @@ func (a *app) test(ctx context.Context, args []string) error {
 		return errTestsFailed
 	}
 	return err
+}
+
+func (a *app) testReports(env string) error {
+	reports, err := a.core.Reports(env)
+	if err != nil {
+		return err
+	}
+	if a.json {
+		return a.printJSON(map[string]any{"reports": reports})
+	}
+	if len(reports) == 0 {
+		fmt.Fprintln(a.stdout, "No test reports found")
+	}
+	for _, report := range reports {
+		fmt.Fprintf(a.stdout, "%s  %d passed, %d failed, %d skipped  %s\n", report.Time.Local().Format(time.DateTime), report.Passed, report.Failed, report.Skipped, report.Dir)
+	}
+	return nil
 }

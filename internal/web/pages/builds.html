@@ -1,0 +1,13 @@
+{{define "option"}}<option value="{{.value}}"{{if eq .value .now}} selected{{end}}>{{.text}}</option>{{end}}
+{{define "main"}}{{$f := .Form}}<h1>Builds</h1>
+{{if .Data}}<div class="table"><table><thead><tr><th>Build</th><th>For</th><th>Version</th><th>Commit</th><th>Built</th></tr></thead>
+<tbody>{{range .Data}}<tr><td>{{if .PR}}PR {{.PR}}{{else}}{{.Ref}}{{end}}<br><small>{{.Repo}}</small></td><td>{{.Distro}}</td><td>{{.Version}}</td><td><code>{{short .Commit}}</code></td><td class="when">{{time .Built}}</td></tr>{{end}}</tbody></table></div>
+{{else}}<p class="soft">Nothing was built yet.</p>{{end}}
+<h2>New build</h2>
+<form class="fields" method="post" action="/builds">
+<label for="repo">GitHub repository<input id="repo" name="repo" value="{{$f.repo}}" required></label>
+<label for="ref">Branch, tag, commit or PR number<input id="ref" name="ref" value="{{$f.ref}}" required></label>
+<label for="distro">For<select id="distro" name="distro">{{template "option" dict "value" "debian" "text" "Ubuntu and Debian" "now" $f.distro}}{{template "option" dict "value" "el8" "text" "EL8, EL9 and EL10" "now" $f.distro}}{{template "option" dict "value" "simulator" "text" "Simulator" "now" $f.distro}}</select></label>
+<label for="flags">Maven flags<input id="flags" name="flags" value="{{$f.flags}}"></label>
+<div class="wide"><button class="main">Build</button> <small>takes half an hour or more, and replaces an older build with the same name</small></div>
+</form>{{end}}

@@ -102,7 +102,7 @@ func (c *Core) deploySimulator(ctx context.Context, options DeployOptions) (env 
 		for _, m := range options.machines(env.Name) {
 			env.MemoryGB += m.memoryGB
 		}
-		return c.checkLimits(others, env.MemoryGB)
+		return c.checkLimits(others, options.Name, env.MemoryGB)
 	})
 	if err != nil {
 		return env, err

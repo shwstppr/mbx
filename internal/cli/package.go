@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"text/tabwriter"
 	"time"
 
 	"github.com/shapeblue/mbx/internal/core"
@@ -127,4 +128,35 @@ func (a *app) packageCommand(ctx context.Context, args []string) error {
 	}
 	fmt.Fprintf(a.stdout, "Packages can be found at %s\n", build.Dir)
 	return nil
+}
+
+func (a *app) builds(_ context.Context, args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("%w: builds takes no arguments", errkind.ErrUsage)
+	}
+	builds, err := a.core.Builds()
+	if err != nil {
+		return err
+	}
+	if a.json {
+		return a.printJSON(map[string]any{"builds": builds})
+	}
+	if len(builds) == 0 {
+		fmt.Fprintln(a.stdout, "No builds found, make one with 'mbx package'")
+		return nil
+	}
+	table := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(table, "BUILD\tDISTRO\tVERSION\tCOMMIT\tBUILT\tREPO")
+	for _, build := range builds {
+		commit := build.Commit
+		if len(commit) > 8 {
+			commit = commit[:8]
+		}
+		name := build.Ref
+		if build.PR != "" {
+			name = build.PR
+		}
+		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", name, build.Distro, build.Version, commit, build.Built.Local().Format(time.DateTime), build.Repo)
+	}
+	return table.Flush()
 }

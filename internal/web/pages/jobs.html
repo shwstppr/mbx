@@ -1,0 +1,4 @@
+{{define "main"}}<h1>Jobs</h1>
+<div id="jobs" data-live>{{if .Data}}<div class="table"><table><thead><tr><th>Started</th><th>State</th><th>Time</th><th>Who</th><th>Command</th></tr></thead>
+<tbody>{{range .Data}}<tr><td class="when"><a href="/jobs/{{.ID}}">{{time .Started}}</a></td><td>{{template "jobstate" .}}</td><td class="nowrap">{{if eq .State "lost"}}-{{else}}{{took .Started .Finished}}{{end}}</td><td>{{or .Owner "-"}}</td><td><code>{{command .Command}}</code></td></tr>{{end}}</tbody></table></div>
+{{else}}<p class="soft">No command has run in the background yet.</p>{{end}}</div>{{end}}

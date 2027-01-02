@@ -1,0 +1,12 @@
+{{define "main"}}<div class="head"><h1>Environments</h1><a class="button main" href="/new">New environment</a></div>
+<div id="requests" data-live>{{range .Data.Requests}}<div class="notice"><p><strong>{{.Agent}}</strong> asks to run this on {{.Env}}:</p><p><code>{{command .Command}}</code></p>
+<p class="soft">To approve it once, run <code>mbx approve {{.ID}}</code> in a terminal.</p></div>{{end}}</div>
+<div id="envs" data-live>{{if .Data.Envs}}<div class="table"><table>
+<thead><tr><th>Name</th><th>State</th><th>VMs</th><th>Owner</th><th>Kept until</th></tr></thead>
+<tbody>{{range .Data.Envs}}<tr>
+<td><a href="/envs/{{.Name}}">{{.Name}}</a><br><small>{{.Hypervisor}}{{with .MemoryGB}}, {{.}} GB{{end}}</small></td>
+<td>{{if .Jobs}}{{range .Jobs}}<a href="/jobs/{{.ID}}" class="state busy">{{index .Command 0}} is running</a>{{end}}{{else if .InUse}}<span class="state busy">in use</span>{{else}}<span class="state {{.Status}}">{{or .Status "unknown"}}</span>{{end}}</td>
+<td>{{range .VMs}}<div><span class="state {{.State}}">{{.State}}</span> {{if .URL}}<a href="{{.URL}}">{{join .Roles}}</a>{{else}}{{or (join .Roles) .Name}}{{end}} <small>{{.IP}}</small></div>{{end}}</td>
+<td>{{or .Owner "-"}}</td><td class="nowrap">{{template "expires" .}}</td>
+</tr>{{end}}</tbody></table></div>
+{{else}}<p>There are no environments yet. <a href="/builds">Build CloudStack</a> first, or make <a href="/new">a new environment</a> with released packages.</p>{{end}}</div>{{end}}

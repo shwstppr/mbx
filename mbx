@@ -23,7 +23,10 @@ set -e
 
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd -P)"
 export MBX_ROOT="$ROOT"
-bin="$ROOT/bin/mbx"
+# mbx-web is a link to this, and the same for that program
+name="$(basename "$0")"
+[[ "$name" == mbx-web ]] || name=mbx
+bin="$ROOT/bin/$name"
 
 outdated() {
   [[ ! -x "$bin" ]] || [[ -n "$(find "$ROOT/cmd" "$ROOT/internal" "$ROOT/go.mod" "$ROOT/go.sum" -newer "$bin" -print -quit 2>/dev/null)" ]]
@@ -34,13 +37,18 @@ if outdated && command -v go >/dev/null; then
   tmp="$bin.$$"
   trap 'rm -f "$tmp"' EXIT
   mkdir -p "$ROOT/bin"
-  (cd "$ROOT" && go build -o "$tmp" ./cmd/mbx) >&2
+  (cd "$ROOT" && go build -o "$tmp" "./cmd/$name") >&2
   mv "$tmp" "$bin"
   trap - EXIT
 fi
 
-if [[ -x "$bin" ]]; then
+if [[ -x "$bin" && "$name" == mbx-web && "${1:-}" != url ]]; then
+  exec "$bin" --mbx "$ROOT/mbx" "$@"
+elif [[ -x "$bin" ]]; then
   exec "$bin" "$@"
+elif [[ "$name" == mbx-web ]]; then
+  echo "mbx-web: this needs Go" >&2
+  exit 1
 fi
 echo "mbx: Go is not installed, using mbx-legacy" >&2
 exec "$ROOT/mbx-legacy" "$@"

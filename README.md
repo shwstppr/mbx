@@ -18,6 +18,7 @@ Table of Contents
     * [Setup KVM](#setup-kvm)
     * [Setup mbx](#setup-mbx)
 * [Using mbx](#using-mbx)
+* [Web pages](#web-pages)
 * [CloudStack Development](#cloudstack-development)
     * [Install Development Tools](#install-development-tools)
     * [Setup MySQL Server](#setup-mysql-server)
@@ -605,6 +606,43 @@ can run the following on KVM hosts (before launching the zone):
 
     yum install centos-release-qemu-ev
     yum install qemu-kvm-ev
+
+### Web pages
+
+`mbx-web` shows environments, builds, jobs with their live logs, reserved addresses and
+the history in a browser, and can build, deploy, launch, test, upgrade and destroy. It is
+optional and does all of it with the `mbx` command.
+
+    mbx-web             # on port 8190, see 'mbx-web --help'
+    mbx-web url         # prints the address to open
+
+It can only be reached from this machine, and needs the access key that is in that
+address. The key is in `~/.config/mbx/web-key`, delete it and restart `mbx-web` to get a
+new one. To use it from elsewhere, forward the port: `ssh -L 8190:127.0.0.1:8190 <machine>`.
+
+With the package for Ubuntu it can run as a service of your user:
+
+    systemctl --user enable --now mbx-web
+    loginctl enable-linger                     # also when you are not logged in
+
+In a checkout, copy `files/mbx-web.service` to `~/.config/systemd/user/` and change its
+path first.
+
+What agents ask for is shown too, but only `mbx approve` in a terminal can approve it.
+
+There is an API as well. It returns the JSON of the commands:
+
+    key=$(cat ~/.config/mbx/web-key)
+    curl -H "Authorization: Bearer $key" http://127.0.0.1:8190/api/envs
+    curl -H "Authorization: Bearer $key" http://127.0.0.1:8190/api/jobs \
+      -d '{"command": ["launch", "<environment>"]}'
+
+| Path | Result |
+|---|---|
+| `/api/envs`, `builds`, `jobs`, `addresses`, `history`, `requests`, `network` | what the command for it shows |
+| `/api/jobs/<id>`, `/api/jobs/<id>/log` | one job, and its log. `?follow=1` goes on until it ends |
+| `/api/envs/<name>/reports` | test reports |
+| `POST /api/jobs` | starts a command in the background |
 
 ### Accessing MBX Remotely
 

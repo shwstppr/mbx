@@ -50,7 +50,9 @@ type VM struct {
 // EnvStatus is an environment with its VMs as they are now.
 type EnvStatus struct {
 	state.Env
-	VMs []VM `json:"vms"`
+	// InUse is set while a command of mbx uses it.
+	InUse bool `json:"in_use,omitempty"`
+	VMs   []VM `json:"vms"`
 }
 
 // Listing is the result of List.
@@ -97,7 +99,7 @@ func (c *Core) List(ctx context.Context) (*Listing, error) {
 }
 
 func (c *Core) envStatus(ctx context.Context, env state.Env, defined map[string]bool) EnvStatus {
-	status := EnvStatus{Env: env, VMs: []VM{}}
+	status := EnvStatus{Env: env, InUse: c.store.InUse(env.Name), VMs: []VM{}}
 	for _, envVM := range env.VMs {
 		name := envVM.Name
 		vm := c.vmStatus(ctx, envVM, defined)

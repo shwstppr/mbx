@@ -298,6 +298,14 @@ func (s Store) Use(name string, alone bool) (release func(), err error) {
 		how = syscall.LOCK_EX
 	}
 	err = syscall.Flock(int(file.Fd()), how|syscall.LOCK_NB)
+	// InUse holds it for a moment
+	for range 20 {
+		if alone || !errors.Is(err, syscall.EWOULDBLOCK) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+		err = syscall.Flock(int(file.Fd()), how|syscall.LOCK_NB)
+	}
 	if errors.Is(err, syscall.EWOULDBLOCK) {
 		err = fmt.Errorf("%w: environment %s is in use", errkind.ErrConflict, name)
 		if !alone {
@@ -309,6 +317,15 @@ func (s Store) Use(name string, alone bool) (release func(), err error) {
 		return nil, err
 	}
 	return func() { file.Close() }, nil
+}
+
+// InUse returns whether a command uses an environment now.
+func (s Store) InUse(name string) bool {
+	release, err := s.Use(name, true)
+	if err == nil {
+		release()
+	}
+	return errors.Is(err, errkind.ErrConflict)
 }
 
 // Save writes env.json, and the files that mbx-legacy reads.

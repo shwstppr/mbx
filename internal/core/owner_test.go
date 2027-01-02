@@ -88,18 +88,22 @@ func TestUpgradeByAgents(t *testing.T) {
 func TestLimits(t *testing.T) {
 	core := agentCore(t)
 	others, _ := core.store.List()
-	if err := core.checkLimits(others, 1); !errors.Is(err, errkind.ErrDenied) {
+	if err := core.checkLimits(others, "new", 1); !errors.Is(err, errkind.ErrDenied) {
 		t.Errorf("number: got %v", err)
 	}
 	core.agentMaxEnvs = 3
-	if err := core.checkLimits(others, 6); err != nil {
+	if err := core.checkLimits(others, "new", 6); err != nil {
 		t.Error(err)
 	}
-	if err := core.checkLimits(others, 7); !errors.Is(err, errkind.ErrDenied) {
+	if err := core.checkLimits(others, "new", 7); !errors.Is(err, errkind.ErrDenied) {
 		t.Errorf("memory: got %v", err)
 	}
+	others = append(others, state.Env{Name: "qa5-a-b-1a2b3c4d-kvm", Owner: me})
+	if err := core.checkLimits(others, "a-b", 0); !errors.Is(err, errkind.ErrConflict) {
+		t.Errorf("same name: got %v", err)
+	}
 	core.owner = "person"
-	if err := core.checkLimits(others, 100); err != nil {
+	if err := core.checkLimits(others, "new", 100); err != nil {
 		t.Error(err)
 	}
 }
@@ -149,6 +153,9 @@ func TestCleanup(t *testing.T) {
 	}
 	if got, err := core.Cleanup(ctx, false); err != nil || !reflect.DeepEqual(got, Cleaned{[]string{}, []string{"mine"}}) {
 		t.Errorf("in use: got %v, %v", got, err)
+	}
+	if listing, err := core.List(ctx); err != nil || !listing.Envs[3].InUse || listing.Envs[0].InUse {
+		t.Errorf("list: got %+v, %v", listing, err)
 	}
 	// It can be extended while it is in use
 	if _, err := core.Expire("mine", time.Hour); err != nil {

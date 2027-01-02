@@ -1,0 +1,14 @@
+# Runs mbx-web for a user:
+#   systemctl --user enable --now mbx-web
+#   loginctl enable-linger    # to also run it when you are not logged in
+[Unit]
+Description=Web pages of mbx
+
+[Service]
+ExecStart=/usr/bin/mbx-web
+Restart=on-failure
+# The jobs that it started go on without it
+KillMode=process
+
+[Install]
+WantedBy=default.target

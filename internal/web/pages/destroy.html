@@ -1,0 +1,4 @@
+{{define "main"}}<h1>{{.Title}}?</h1>
+<p>This removes the following for good:</p>
+<ul>{{range .Data.Plan.VMs}}<li>VM {{.Name}} ({{.State}}), with its disk</li>{{end}}{{with .Data.Plan.Storage}}<li>storage {{.}}</li>{{end}}<li>its test reports and logs</li></ul>
+<div class="actions"><form method="post" action="/envs/{{.Data.Name}}/destroy"><button class="danger">Destroy it</button></form><a class="button" href="/envs/{{.Data.Name}}">Keep it</a></div>{{end}}

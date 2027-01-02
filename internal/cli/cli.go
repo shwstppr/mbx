@@ -72,6 +72,7 @@ Usage: mbx [--json] [--background] <command> [arguments]
 Commands:
   init       check this machine, and set up its network and VM templates
   package    build packages from a git repo and branch, tag, SHA or PR
+  builds     list the packages that were built
   list       list environments and templates
   deploy     create a QA environment: a management server and one or two hosts
   launch     launch the zone of a QA environment
@@ -117,6 +118,7 @@ var commands = map[string]func(a *app, ctx context.Context, args []string) error
 	"upgrade": (*app).upgrade,
 	"test":    (*app).test,
 	"package": (*app).packageCommand,
+	"builds":  (*app).builds,
 	"start":   (*app).start,
 	"stop":    (*app).stop,
 	"destroy": (*app).destroy,

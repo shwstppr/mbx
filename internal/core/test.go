@@ -33,6 +33,7 @@ import (
 	"github.com/shapeblue/mbx/internal/errkind"
 	"github.com/shapeblue/mbx/internal/infra"
 	"github.com/shapeblue/mbx/internal/state"
+	"slices"
 )
 
 // TestOptions says which Marvin tests to run.
@@ -86,6 +87,35 @@ type testPlace struct {
 	nose   string
 	config string
 	dir    string
+}
+
+// PastReport is a TestReport of before, or the one of tests that run now.
+type PastReport struct {
+	TestReport
+	Time time.Time `json:"time"`
+}
+
+// Reports returns the test reports of an environment, newest first.
+func (c *Core) Reports(name string) ([]PastReport, error) {
+	if _, err := c.store.Get(name); err != nil {
+		return nil, err
+	}
+	dirs, err := filepath.Glob(c.store.Path(name, filepath.Join("tests", "*", "results.json")))
+	if err != nil {
+		return nil, err
+	}
+	reports := []PastReport{}
+	for _, path := range dirs {
+		var report PastReport
+		data, err := os.ReadFile(path)
+		if err != nil || json.Unmarshal(data, &report.TestReport) != nil {
+			continue
+		}
+		report.Time, _ = time.Parse("20060102150405", filepath.Base(filepath.Dir(path)))
+		reports = append(reports, report)
+	}
+	slices.Reverse(reports) // Glob sorts them, and the names are times
+	return reports, nil
 }
 
 // Test runs Marvin tests on a launched environment, one file after the other, as they
