@@ -159,6 +159,15 @@ func (c *Core) Test(ctx context.Context, name string, options TestOptions) (repo
 		c.logf("Warning: no built-in template is ready, so tests that need one will fail: %s", strings.TrimSpace(output))
 	}
 
+	if !place.vm.Container {
+		if output, err := c.testOutput(ctx, place, testISO, map[string]string{"NOSE": place.nose, "VM_IP": place.ip}); err != nil {
+			if ctx.Err() != nil {
+				return report, ctx.Err()
+			}
+			c.logf("Warning: could not make an ISO, so tests that need one will fail: %s", strings.TrimSpace(output))
+		}
+	}
+
 	report = TestReport{Env: name, Tests: []TestCase{}, Dir: c.store.Path(name, filepath.Join("tests", time.Now().UTC().Format("20060102150405")))}
 	if err := os.MkdirAll(report.Dir, 0o775); err != nil {
 		return report, err
@@ -222,6 +231,25 @@ while True:
         sys.exit("; ".join(t["name"] + ": " + t.get("status", "not started") for t in templates) or "there is none")
     time.sleep(5)
 EOF
+`
+
+// testISO makes the ISO of the tests and serves it from the management server, as the one
+// that Marvin has the address of does not exist any more.
+const testISO = `exec 2>&1
+set -e
+data=$("$(dirname "$NOSE")/python3" -c 'import marvin.config.test_data as t; print(t.__file__)')
+file=mbx-test.iso
+web=/usr/share/cloudstack-management/webapp
+if [[ ! -f $web/$file ]]; then
+  dir=$(mktemp -d)
+  trap 'rm -rf "$dir"' EXIT
+  head -c 1M /dev/urandom > "$dir/data"
+  make=$(command -v genisoimage || command -v mkisofs || command -v xorrisofs)
+  "$make" -quiet -R -J -V MBXTEST -o "$dir/$file" "$dir/data"
+  install -m 644 "$dir/$file" "$web/$file"
+fi
+curl -sSf --max-time 20 -o /dev/null "http://$VM_IP:8080/client/$file"
+sed -i "s#http://people.apache.org/~tsp/dummy.iso#http://$VM_IP:8080/client/$file#" "$data"
 `
 
 func (c *Core) findTestPlace(ctx context.Context, env state.Env) (testPlace, error) {
