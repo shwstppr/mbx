@@ -59,18 +59,18 @@ type System struct {
 // EL is AlmaLinux, Rocky Linux and the like.
 var EL = System{
 	Name: "el8", Repo: "http://packages.shapeblue.com/cloudstack/upstream/el8/4.22",
-	Index: "repodata/repomd.xml", Packages: []string{"*.rpm", "repodata"}, Prepare: elPrepare, ManagementPackages: elManagementPackages, Storage: elStorage, KVMHost: elKVMHost,
+	Index: "repodata/repomd.xml", Packages: []string{"*.rpm", "repodata"}, Prepare: elPrepare, ManagementPackages: elManagementPackages + jarOrder, Storage: elStorage, KVMHost: elKVMHost,
 	DevHost: elDevHost, Marvin: elMarvin + marvin, UpgradeCheck: elUpgradeCheck, UpgradePrepare: elUpgradePrepare,
-	Upgrade: upgradeCommon + elUpgrade, Rollback: elRollback + restoreDatabases,
+	Upgrade: upgradeCommon + elUpgrade + jarOrder, Rollback: elRollback + jarOrder + restoreDatabases,
 }
 
 // Ubuntu is 24.04.
 var Ubuntu = System{
 	Name: "debian", Repo: "http://packages.shapeblue.com/cloudstack/upstream/debian/4.22",
-	Index: "Packages", Packages: []string{"*.deb", "Packages*", "Release"}, Prepare: ubuntuPrepare, ManagementPackages: ubuntuManagementPackages, Storage: ubuntuStorage,
+	Index: "Packages", Packages: []string{"*.deb", "Packages*", "Release"}, Prepare: ubuntuPrepare, ManagementPackages: ubuntuManagementPackages + jarOrder, Storage: ubuntuStorage,
 	KVMHost: ubuntuKVMHost, DevHost: ubuntuKVMHost, Marvin: ubuntuMarvin + marvin,
 	UpgradeCheck: ubuntuUpgradeCheck, UpgradePrepare: ubuntuUpgradePrepare,
-	Upgrade: upgradeCommon + ubuntuUpgrade, Rollback: ubuntuRollback + restoreDatabases,
+	Upgrade: upgradeCommon + ubuntuUpgrade + jarOrder, Rollback: ubuntuRollback + jarOrder + restoreDatabases,
 }
 
 // Named returns the system with a name. Without one it is EL.
@@ -122,6 +122,8 @@ var (
 	ubuntuUpgrade string
 	//go:embed ubuntu-rollback.sh
 	ubuntuRollback string
+	//go:embed jar-order.sh
+	jarOrder string
 	//go:embed marvin.sh
 	marvin string
 	//go:embed upgrade-common.sh
