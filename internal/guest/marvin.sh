@@ -30,7 +30,8 @@ sed -i -E 's/-SNAPSHOT//g; s/"nose[ >=.0-9]*"/"pynose"/; s/"PyCrypt"/"pycryptodo
 # with one in a URL would be refused
 sed -i 's/).replace("+", "%20")\]/).replace("+", "%20").replace("~", "%7e")]/' "$work"/*arvin-*/marvin/cloudstackConnection.py
 /marvin/venv/bin/pip install "setuptools<81" wheel
-/marvin/venv/bin/pip install "$work"/*arvin-*/
+# paramiko 5 cannot connect to the CentOS 5 template that 4.22 and older test with
+/marvin/venv/bin/pip install "$work"/*arvin-*/ "paramiko<5"
 # It asks for pycrypto, which is dead. Marvin has its replacement already
 /marvin/venv/bin/pip install --no-deps ipmisim pyghmi
 rm -rf "$work"
