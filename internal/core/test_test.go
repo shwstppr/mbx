@@ -37,6 +37,8 @@ import (
 type noseRunner struct {
 	dockerRunner
 	ran []string
+	// waited tells that it looked for a template before the tests
+	waited bool
 }
 
 const xunit = `<?xml version="1.0" encoding="UTF-8"?><testsuite name="nosetests" tests="4" errors="1" failures="1" skip="1">
@@ -57,6 +59,9 @@ func (r *noseRunner) Run(ctx context.Context, command infra.Command) error {
 		io.WriteString(command.Output, "component/test_c\nsmoke/test_a\nsmoke/test_crash\n")
 	case strings.Contains(string(script), "registerUserKeys"):
 		r.ran = append(r.ran, "keys")
+	case strings.Contains(string(script), "listTemplates"):
+		r.waited = len(r.ran) == 1
+		return errors.New("no template") // only a warning
 	case strings.Contains(string(script), "--with-xunit"):
 		r.ran = append(r.ran, line)
 	case strings.HasPrefix(string(script), "cat"):
@@ -116,6 +121,9 @@ func TestTest(t *testing.T) {
 	}
 	if runner.ran[0] != "keys" {
 		t.Error("the keys must be made first")
+	}
+	if !runner.waited {
+		t.Error("must wait for a template before the tests")
 	}
 	if got := report.Tests[1]; got.File != "smoke/test_a" || got.Name != "test_02" || got.Message != "no VM" || got.Seconds != 2 {
 		t.Errorf("got %+v", got)

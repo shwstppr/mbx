@@ -151,6 +151,14 @@ func (c *Core) Test(ctx context.Context, name string, options TestOptions) (repo
 		return report, errkind.AtStep(fmt.Errorf("%w: %s", err, strings.TrimSpace(output)), "make API keys for the tests")
 	}
 
+	c.logf("Waiting for a template for the tests")
+	if output, err := c.testOutput(ctx, place, waitForTemplate, map[string]string{"NOSE": place.nose, "HYPERVISOR": hypervisor}); err != nil {
+		if ctx.Err() != nil {
+			return report, ctx.Err()
+		}
+		c.logf("Warning: no built-in template is ready, so tests that need one will fail: %s", strings.TrimSpace(output))
+	}
+
 	report = TestReport{Env: name, Tests: []TestCase{}, Dir: c.store.Path(name, filepath.Join("tests", time.Now().UTC().Format("20060102150405")))}
 	if err := os.MkdirAll(report.Dir, 0o775); err != nil {
 		return report, err
@@ -196,6 +204,23 @@ admin = call("listUsers", username="admin", account="admin")["user"][0]["id"]
 if not call("getUserKeys", id=admin).get("userkeys", {}).get("apikey"):
     call("registerUserKeys", id=admin)
     print("made the keys")
+EOF
+`
+
+// waitForTemplate waits until CloudStack has downloaded its built-in template, which
+// starts only when the system VMs are up. Tests fail at once without it.
+const waitForTemplate = `"$(dirname "$NOSE")/python3" - <<'EOF'
+import json, os, sys, time, urllib.parse, urllib.request
+query = urllib.parse.urlencode(dict(command="listTemplates", templatefilter="all", hypervisor=os.environ["HYPERVISOR"], response="json"))
+end = time.time() + 15 * 60
+while True:
+    with urllib.request.urlopen("http://localhost:8096/client/api?" + query, timeout=60) as answer:
+        templates = [t for t in json.load(answer)["listtemplatesresponse"].get("template", []) if t.get("templatetype") == "BUILTIN"]
+    if any(t.get("isready") for t in templates):
+        break
+    if time.time() > end:
+        sys.exit("; ".join(t["name"] + ": " + t.get("status", "not started") for t in templates) or "there is none")
+    time.sleep(5)
 EOF
 `
 
