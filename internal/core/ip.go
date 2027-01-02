@@ -51,7 +51,7 @@ var hostName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 // it picks a free one. With mac, DHCP gives the address to the VM with that MAC. A name
 // that has an address keeps it when it is reserved again with a mac, for a new VM.
 func (c *Core) ReserveIP(ctx context.Context, name, ip, mac string) (state.Reservation, error) {
-	reservation := state.Reservation{Name: name}
+	reservation := state.Reservation{Name: name, Owner: c.owner}
 	if !hostName.MatchString(name) {
 		return reservation, fmt.Errorf("%w: name %q must have only lowercase letters, digits and dashes", errkind.ErrUsage, name)
 	}
@@ -77,7 +77,10 @@ func (c *Core) ReserveIP(ctx context.Context, name, ip, mac string) (state.Reser
 	err = c.store.UpdateReservations(func(all []state.Reservation) ([]state.Reservation, error) {
 		existing := slices.IndexFunc(all, func(r state.Reservation) bool { return r.Name == name })
 		if existing >= 0 && mac != "" && (ip == "" || all[existing].IP == reservation.IP) {
-			reservation.IP = all[existing].IP
+			reservation.IP, reservation.Owner = all[existing].IP, all[existing].Owner
+			if err := c.CheckOwner("address "+name, reservation.Owner); err != nil {
+				return nil, err
+			}
 			return c.changeMAC(ctx, all, existing, reservation.MAC)
 		}
 		for _, other := range all {
@@ -225,6 +228,9 @@ func (c *Core) ReleaseIP(ctx context.Context, nameOrIP string) (state.Reservatio
 			return nil, fmt.Errorf("%w: no reservation for %q", errkind.ErrNotFound, nameOrIP)
 		}
 		released = all[i]
+		if err := c.CheckOwner("address "+released.Name, released.Owner); err != nil {
+			return nil, err
+		}
 		if released.MAC != "" {
 			has, err := c.libvirt.HasDHCPHost(ctx, released.MAC, released.IP)
 			if err == nil && has {

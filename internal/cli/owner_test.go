@@ -1,0 +1,94 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements.  See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership.  The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License.  You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on an
+// "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied.  See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+package cli
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func TestAgentsAndTheMachine(t *testing.T) {
+	installation(t, "echo must not run")
+	t.Setenv("MBX_AGENT", "claude")
+	for _, args := range []string{"network set 172.31.0.0/16", "init", "init --all", "agentscp x", "deploy a --expires never", "deploy a --expires 2d", "dev a mbxt-vmware8"} {
+		code, result, _ := call(t, strings.Fields(args)...)
+		failure, _ := result["error"].(map[string]any)
+		// Without a template deploy fails too, but later
+		if code != exitDenied || failure["kind"] != "denied" {
+			if !strings.HasPrefix(args, "deploy") || code == exitOK {
+				t.Errorf("%s: got code %d, %v", args, code, result)
+			}
+		}
+	}
+	t.Setenv("MBX_AGENT", "no good")
+	if code, _, _ := call(t, "list"); code != exitUsage {
+		t.Errorf("got code %d", code)
+	}
+}
+
+func TestJobsOfOthers(t *testing.T) {
+	installation(t, "sleep 30")
+	t.Setenv("TEST_AS_MBX", "1")
+	_, job, _ := call(t, "agentscp", "x", "--background")
+	id := fmt.Sprint(job["id"])
+	t.Setenv("MBX_AGENT", "claude")
+	if code, result, _ := call(t, "job", "cancel", id); code != exitDenied {
+		t.Errorf("got code %d, %v", code, result)
+	}
+	t.Setenv("MBX_AGENT", "")
+	if code, result, _ := call(t, "job", "cancel", id); code != exitOK {
+		t.Errorf("got code %d, %v", code, result)
+	}
+}
+
+func TestHistory(t *testing.T) {
+	installation(t, "")
+	call(t, "list")
+	call(t, "destroy", "--dry-run", "nope")
+	call(t, "package", "--github-token", "secret", "--distro", "el6")
+	t.Setenv("MBX_AGENT", "claude")
+	call(t, "destroy", "nope")
+	_, result, _ := call(t, "history")
+	actions, _ := result["actions"].([]any)
+	if text := fmt.Sprint(actions); len(actions) != 2 || strings.Contains(text, "secret") {
+		t.Fatalf("got %v", text)
+	}
+	last := actions[1].(map[string]any)
+	if last["owner"] != "agent/claude" || last["exit_code"] != float64(exitNotFound) || last["env"] != "nope" {
+		t.Errorf("got %v", last)
+	}
+	for args, want := range map[string]int{"--owner agent/claude": 1, "--env nope": 1, "--env other": 0, "--last 1": 1, "--last 0": 2} {
+		_, result, _ := call(t, append([]string{"history"}, strings.Fields(args)...)...)
+		if actions, _ := result["actions"].([]any); len(actions) != want {
+			t.Errorf("%s: got %v", args, actions)
+		}
+	}
+}
+
+func TestChanges(t *testing.T) {
+	for args, want := range map[string]bool{
+		"list": false, "deploy a": true, "deploy a --dry-run": false, "ip list": false, "ip release a": true, "network": false,
+		"network set x": true, "network set x --dry-run": false, "job list": false, "job cancel x": true, "init --check": false,
+		"ssh vm ls --help": true, "help": false, "test --help": false, "history": false,
+	} {
+		if got := changes(strings.Fields(args)); got != want {
+			t.Errorf("%s: got %v", args, got)
+		}
+	}
+}

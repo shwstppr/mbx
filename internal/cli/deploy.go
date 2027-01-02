@@ -57,6 +57,9 @@ Options:
                               share the database of the first one (default: 1)
   --mgmt-template <template>  (default: ` + defaultTemplate + `)
   --host-template <template>  (default: ` + defaultTemplate + `)
+  --expires <time>            how long to keep it, such as 8h or 3d, or never. After that
+                              'mbx cleanup' destroys it (default: never, and for agents
+                              24 hours)
   --dry-run                   only check, and show what would be made
 
 Examples:
@@ -65,9 +68,10 @@ Examples:
   mbx deploy mytest --build 4.22
 `
 
-const devUsage = `Usage: mbx dev [<name> [<host template>]]
+const devUsage = `Usage: mbx dev [<name> [<host template>]] [--expires <time>]
 
 Creates a dev environment with a single host, for a management server run from source.
+With --expires, such as 8h or 3d, 'mbx cleanup' destroys it after that time.
 `
 
 func (a *app) deploy(ctx context.Context, args []string) error {
@@ -84,6 +88,7 @@ func (a *app) deploy(ctx context.Context, args []string) error {
 	flags.StringVar((*string)(&o.Type), "type", string(core.Standard), "")
 	flags.StringVar(&o.MgmtTemplate, "mgmt-template", defaultTemplate, "")
 	flags.StringVar(&o.HostTemplate, "host-template", defaultTemplate, "")
+	expires := flags.String("expires", "", "")
 	o.Name = "mbx-cs422"
 	err := parseMixed(flags, args, &o.Name, &o.MgmtTemplate, &o.HostTemplate, &o.Repo)
 	if errors.Is(err, flag.ErrHelp) {
@@ -92,6 +97,9 @@ func (a *app) deploy(ctx context.Context, args []string) error {
 	}
 	if err != nil {
 		return fmt.Errorf("%w, see 'mbx deploy --help'", err)
+	}
+	if err := setLifetime(&o, *expires); err != nil {
+		return err
 	}
 	switch {
 	case build != "" && o.Repo != "":
@@ -108,8 +116,8 @@ func (a *app) deploy(ctx context.Context, args []string) error {
 		}
 	}
 	if !core.IsKVM(o.HostTemplate) && o.Type == core.Standard {
-		if o.Servers != 1 || *dryRun {
-			return fmt.Errorf("%w: only KVM environments can have more management servers or a dry run", errkind.ErrUsage)
+		if o.Servers != 1 || *dryRun || *expires != "" {
+			return fmt.Errorf("%w: only KVM environments can have more management servers, an expiry or a dry run", errkind.ErrUsage)
 		}
 		if o.Repo == "" {
 			o.Repo = guest.EL.Repo
@@ -120,6 +128,17 @@ func (a *app) deploy(ctx context.Context, args []string) error {
 		return a.planDeploy(ctx, o)
 	}
 	return a.runDeploy(ctx, o)
+}
+
+// setLifetime reads --expires, which can be empty.
+func setLifetime(o *core.DeployOptions, expires string) error {
+	if expires == "" {
+		return nil
+	}
+	var err error
+	o.Lifetime, err = core.ParseLifetime(expires)
+	o.Forever = o.Lifetime == 0
+	return err
 }
 
 func (a *app) planDeploy(ctx context.Context, o core.DeployOptions) error {
@@ -139,7 +158,9 @@ func (a *app) planDeploy(ctx context.Context, o core.DeployOptions) error {
 
 func (a *app) dev(ctx context.Context, args []string) error {
 	o := core.DeployOptions{Name: "mbx-dev", Type: core.Dev, HostTemplate: defaultTemplate, Hosts: 1, Servers: 1}
-	err := parseMixed(flag.NewFlagSet("dev", flag.ContinueOnError), args, &o.Name, &o.HostTemplate)
+	flags := flag.NewFlagSet("dev", flag.ContinueOnError)
+	expires := flags.String("expires", "", "")
+	err := parseMixed(flags, args, &o.Name, &o.HostTemplate)
 	if errors.Is(err, flag.ErrHelp) {
 		fmt.Fprint(a.stdout, devUsage)
 		return nil
@@ -147,7 +168,13 @@ func (a *app) dev(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("%w, see 'mbx dev --help'", err)
 	}
+	if err := setLifetime(&o, *expires); err != nil {
+		return err
+	}
 	if !core.IsKVM(o.HostTemplate) {
+		if *expires != "" {
+			return fmt.Errorf("%w: only KVM environments can have an expiry", errkind.ErrUsage)
+		}
 		return a.legacy(ctx, []string{"dev", o.Name, o.HostTemplate})
 	}
 	return a.runDeploy(ctx, o)
@@ -155,6 +182,7 @@ func (a *app) dev(ctx context.Context, args []string) error {
 
 func (a *app) runDeploy(ctx context.Context, o core.DeployOptions) error {
 	env, err := a.core.Deploy(ctx, o)
+	a.env = env.Name
 	if err != nil {
 		return err
 	}

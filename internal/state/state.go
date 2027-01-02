@@ -34,6 +34,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/shapeblue/mbx/internal/errkind"
 )
@@ -61,7 +62,14 @@ type Env struct {
 	Repo string `json:"repo,omitempty"`
 	// HostRepo is set when hosts got them from another place.
 	HostRepo string `json:"host_repo,omitempty"`
-	VMs      []VM   `json:"vms"`
+	// Owner is who made it. Environments of older versions have none.
+	Owner   string     `json:"owner,omitempty"`
+	Created *time.Time `json:"created,omitempty"`
+	// Expires is when it can be cleaned up. Without it, that is never.
+	Expires *time.Time `json:"expires,omitempty"`
+	// MemoryGB is what its VMs can use together.
+	MemoryGB int  `json:"memory_gb,omitempty"`
+	VMs      []VM `json:"vms"`
 }
 
 // Status of an environment.
@@ -202,7 +210,7 @@ const Slots = 20
 // Create saves a new environment in the first free slot and puts it on the list.
 // The slot is free if no environment and nothing in taken uses it. fill sets the
 // values that depend on the slot, such as the name.
-func (s Store) Create(env Env, taken []int, fill func(*Env)) (Env, error) {
+func (s Store) Create(env Env, taken []int, fill func(env *Env, others []Env) error) (Env, error) {
 	if err := os.MkdirAll(s.Dir, 0o775); err != nil {
 		return env, err
 	}
@@ -228,7 +236,9 @@ func (s Store) Create(env Env, taken []int, fill func(*Env)) (Env, error) {
 	if env.Slot > Slots {
 		return env, fmt.Errorf("%w: all %d environment slots are in use", errkind.ErrConflict, Slots)
 	}
-	fill(&env)
+	if err := fill(&env, envs); err != nil {
+		return Env{}, err
+	}
 	if err := s.Save(env); err != nil {
 		return env, err
 	}
@@ -251,6 +261,54 @@ func lock(path string) (unlock func(), err error) {
 // Path returns the path of a file of an environment.
 func (s Store) Path(env, file string) string {
 	return filepath.Join(s.Dir, env, file)
+}
+
+// Update changes what is saved of an environment. Others that do it at the same time wait,
+// so that no change is lost.
+func (s Store) Update(name string, change func(*Env)) error {
+	unlock, err := lock(filepath.Join(s.Dir, indexFile))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	env, err := s.Get(name)
+	if err != nil {
+		return err
+	}
+	change(&env)
+	return s.Save(env)
+}
+
+// Use marks an environment as in use until release is called, or the program ends. Any
+// number of programs can do that at the same time. With alone it is only for one that
+// finds nobody else using it, and fails with a conflict if not.
+func (s Store) Use(name string, alone bool) (release func(), err error) {
+	if err := checkName(name); err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(s.Path(name, "in-use.lock"), os.O_CREATE|os.O_RDWR, 0o664)
+	if errors.Is(err, fs.ErrNotExist) {
+		return func() {}, nil // its files are gone, and it must be possible to destroy the rest
+	}
+	if err != nil {
+		return nil, err
+	}
+	how := syscall.LOCK_SH
+	if alone {
+		how = syscall.LOCK_EX
+	}
+	err = syscall.Flock(int(file.Fd()), how|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		err = fmt.Errorf("%w: environment %s is in use", errkind.ErrConflict, name)
+		if !alone {
+			err = fmt.Errorf("%w: environment %s is being cleaned up", errkind.ErrConflict, name)
+		}
+	}
+	if err != nil {
+		file.Close()
+		return nil, err
+	}
+	return func() { file.Close() }, nil
 }
 
 // Save writes env.json, and the files that mbx-legacy reads.

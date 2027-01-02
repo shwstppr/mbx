@@ -72,6 +72,7 @@ var killDelay = 2 * time.Minute
 type Job struct {
 	ID       string     `json:"id"`
 	Command  []string   `json:"command"`
+	Owner    string     `json:"owner,omitempty"`
 	State    string     `json:"state"`
 	ExitCode *int       `json:"exit_code,omitempty"`
 	Error    string     `json:"error,omitempty"`
@@ -92,8 +93,8 @@ func (s Store) path(id, file string) string {
 }
 
 // Start runs args in the background. The supervisor is the program in supervisor,
-// called with the job ID added. It must call Supervise.
-func (s Store) Start(args, supervisor []string) (Job, error) {
+// called with the job ID added. It must call Supervise. Owner is who runs it.
+func (s Store) Start(owner string, args, supervisor []string) (Job, error) {
 	random := make([]byte, 3)
 	if _, err := rand.Read(random); err != nil {
 		return Job{}, err
@@ -103,7 +104,7 @@ func (s Store) Start(args, supervisor []string) (Job, error) {
 	if err := os.MkdirAll(filepath.Join(s.Dir, id), 0o775); err != nil {
 		return Job{}, err
 	}
-	job := Job{ID: id, Command: redact(args), State: Running, Started: now, Log: s.path(id, logFile)}
+	job := Job{ID: id, Command: Redact(args), Owner: owner, State: Running, Started: now, Log: s.path(id, logFile)}
 
 	lock, err := os.OpenFile(s.path(id, lockFile), os.O_CREATE|os.O_RDWR, 0o664)
 	if err != nil {
@@ -372,8 +373,8 @@ func seekLines(file *os.File, n int) error {
 	return err
 }
 
-// redact hides the values of arguments that are secrets.
-func redact(args []string) []string {
+// Redact hides the values of arguments that are secrets.
+func Redact(args []string) []string {
 	const flag, hidden = "--github-token", "***"
 	args = slices.Clone(args)
 	for i, arg := range args {

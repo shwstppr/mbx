@@ -60,7 +60,7 @@ func (a *app) startJob(args []string) error {
 	if err := os.Setenv("MBX_ROOT", a.cfg.Root); err != nil {
 		return err
 	}
-	job, err := a.jobs.Start(args, []string{self, "job", superviseCommand})
+	job, err := a.jobs.Start(a.owner, args, []string{self, "job", superviseCommand})
 	if err != nil {
 		return err
 	}
@@ -131,10 +131,17 @@ func (a *app) job(ctx context.Context, args []string) error {
 		}
 		return a.printJob(job)
 	case "cancel":
+		job, err := a.jobs.Get(id)
+		if err != nil {
+			return err
+		}
+		if err := a.core.CheckOwner("job "+id, job.Owner); err != nil {
+			return err
+		}
 		if _, err := a.jobs.Cancel(id); err != nil {
 			return err
 		}
-		job, err := a.jobs.Wait(ctx, id)
+		job, err = a.jobs.Wait(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -162,9 +169,9 @@ func (a *app) jobList() error {
 		return nil
 	}
 	table := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, "ID\tSTATE\tTIME\tCOMMAND")
+	fmt.Fprintln(table, "ID\tSTATE\tTIME\tOWNER\tCOMMAND")
 	for _, job := range list {
-		fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", job.ID, job.State, duration(job), strings.Join(job.Command, " "))
+		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", job.ID, job.State, duration(job), orDash(job.Owner), strings.Join(job.Command, " "))
 	}
 	return table.Flush()
 }

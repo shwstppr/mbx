@@ -28,6 +28,8 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrConflict means that the current state of something does not allow the operation.
 	ErrConflict = errors.New("conflict")
+	// ErrDenied means that an agent may not do this.
+	ErrDenied = errors.New("not allowed")
 )
 
 // Detail tells more about an error than its message. Use AtStep and WithFix to add it.

@@ -46,6 +46,11 @@ type Config struct {
 	LibvirtURI string `toml:"libvirt_uri"`
 	// Network is the /16 network that init makes for the VMs.
 	Network string `toml:"network"`
+	// AgentMaxEnvs and AgentMaxMemoryGB limit the environments of all agents together.
+	AgentMaxEnvs     int `toml:"agent_max_envs"`
+	AgentMaxMemoryGB int `toml:"agent_max_memory_gb"`
+	// AgentExpiryHours is how long an environment of an agent can be kept, from now.
+	AgentExpiryHours int `toml:"agent_expiry_hours"`
 	// UserFile is the config file of the user, which may not exist. It is empty without a
 	// home directory.
 	UserFile string `toml:"-"`
@@ -68,6 +73,10 @@ func Load() (*Config, error) {
 		NFSDir:       "/export/testing",
 		LibvirtURI:   "qemu:///system",
 		Network:      "172.20.0.0/16",
+
+		AgentMaxEnvs:     2,
+		AgentMaxMemoryGB: 24,
+		AgentExpiryHours: 24,
 	}
 	if err := cfg.read(filepath.Join(root, "config.toml")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
@@ -134,6 +143,9 @@ func (cfg *Config) read(path string) error {
 		if !filepath.IsAbs(dir) {
 			return fmt.Errorf("config file %s: %s must be an absolute path", path, name)
 		}
+	}
+	if cfg.AgentMaxEnvs < 0 || cfg.AgentMaxMemoryGB < 0 || cfg.AgentExpiryHours < 1 {
+		return fmt.Errorf("config file %s: the limits of agents cannot be negative, and agent_expiry_hours must be at least 1", path)
 	}
 	// The addresses of the environments need all of a /16 network
 	if network, err := netip.ParsePrefix(cfg.Network); err != nil || !network.Addr().Is4() || network.Bits() != 16 || network != network.Masked() {

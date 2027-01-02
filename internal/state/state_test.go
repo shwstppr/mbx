@@ -101,8 +101,9 @@ func TestLoadErrors(t *testing.T) {
 func TestCreateUsesFreeSlots(t *testing.T) {
 	store := Store{Dir: filepath.Join(t.TempDir(), "new")}
 	create := func(kind string, taken ...int) (Env, error) {
-		return store.Create(Env{Kind: kind, Hypervisor: "kvm"}, taken, func(env *Env) {
+		return store.Create(Env{Kind: kind, Hypervisor: "kvm"}, taken, func(env *Env, _ []Env) error {
 			env.Name = fmt.Sprintf("%s%d-a-kvm", env.Kind, env.Slot)
+			return nil
 		})
 	}
 	// Slots are shared by all kinds, and 2 is in use outside the store

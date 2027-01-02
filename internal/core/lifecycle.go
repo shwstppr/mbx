@@ -33,10 +33,11 @@ import (
 
 // Start starts the VMs of an environment that are not running.
 func (c *Core) Start(ctx context.Context, name string) error {
-	env, err := c.store.Get(name)
+	env, release, err := c.use(name)
 	if err != nil {
 		return err
 	}
+	defer release()
 	if err := c.checkEnvNetwork(ctx, env); err != nil {
 		return err
 	}
@@ -53,6 +54,11 @@ func (c *Core) Start(ctx context.Context, name string) error {
 
 // Stop powers off the VMs of an environment.
 func (c *Core) Stop(ctx context.Context, name string) error {
+	_, release, err := c.use(name)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return c.eachVM(ctx, name, func(vm state.VM, _, running bool) error {
 		if !running {
 			return nil
@@ -93,6 +99,15 @@ func (c *Core) PlanDestroy(ctx context.Context, name string) (Destruction, error
 // Destroy removes an environment with its VMs and storage. When a step fails the
 // environment stays on the list, so that it can be called again.
 func (c *Core) Destroy(ctx context.Context, name string) error {
+	_, release, err := c.use(name)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return c.destroy(ctx, name)
+}
+
+func (c *Core) destroy(ctx context.Context, name string) error {
 	if err := c.emptyStorage(ctx, name); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()

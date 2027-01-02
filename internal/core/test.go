@@ -108,10 +108,11 @@ func (c *Core) Test(ctx context.Context, name string, options TestOptions) (repo
 	if options.All == (len(files) > 0) {
 		return report, fmt.Errorf("%w: give the names of tests, or ask for all", errkind.ErrUsage)
 	}
-	env, err := c.store.Get(name)
+	env, release, err := c.use(name)
 	if err != nil {
 		return report, err
 	}
+	defer release()
 	if env.Status != state.Launched {
 		return report, errkind.WithFix(fmt.Errorf("%w: environment %s has no zone", errkind.ErrConflict, name), "run 'mbx launch "+name+"'")
 	}

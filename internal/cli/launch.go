@@ -28,6 +28,7 @@ func (a *app) launch(ctx context.Context, args []string) error {
 	if len(args) != 1 {
 		return fmt.Errorf("%w: mbx launch <environment>, run 'mbx list' to see them", errkind.ErrUsage)
 	}
+	a.env = args[0]
 	env, err := a.core.Env(args[0])
 	if err != nil {
 		return err

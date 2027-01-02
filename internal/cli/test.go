@@ -69,7 +69,7 @@ func (a *app) test(ctx context.Context, args []string) error {
 	if options.Limit < time.Second {
 		return fmt.Errorf("%w: --timeout must be at least a second", errkind.ErrUsage)
 	}
-	options.Tests = rest[1:]
+	options.Tests, a.env = rest[1:], rest[0]
 	report, err := a.core.Test(ctx, rest[0], options)
 	if err != nil {
 		return err

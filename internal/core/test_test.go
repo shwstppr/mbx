@@ -79,9 +79,10 @@ func TestTest(t *testing.T) {
 	runner := &noseRunner{}
 	runner.name, runner.state = "sim", "running"
 	core.runner, core.libvirt.Runner = runner, runner
-	env, err := core.store.Create(state.Env{Hypervisor: "simulator", Status: state.Deployed}, nil, func(env *state.Env) {
+	env, err := core.store.Create(state.Env{Hypervisor: "simulator", Status: state.Deployed}, nil, func(env *state.Env, _ []state.Env) error {
 		env.Name = "qa1-a-1-sim"
 		env.VMs = []state.VM{{Name: "sim", Container: true, Roles: []state.Role{state.Management}}}
+		return nil
 	})
 	if err != nil {
 		t.Fatal(err)

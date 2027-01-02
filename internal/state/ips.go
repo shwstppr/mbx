@@ -35,6 +35,8 @@ type Reservation struct {
 	IP   netip.Addr `json:"ip"`
 	// MAC is set when monkeynet's DHCP server gives the address to that VM.
 	MAC string `json:"mac,omitempty"`
+	// Owner is who reserved it, and empty for those of older versions.
+	Owner string `json:"owner,omitempty"`
 }
 
 // Reservations returns the reserved addresses.

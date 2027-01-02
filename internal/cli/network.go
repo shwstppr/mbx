@@ -63,6 +63,11 @@ func (a *app) network(ctx context.Context, args []string) error {
 	} else if err != nil || len(rest) != 1 {
 		return errUsage
 	}
+	if !*dryRun {
+		if err := a.core.CheckPerson("mbx network set"); err != nil {
+			return err
+		}
+	}
 	change, err := a.core.SetNetwork(ctx, rest[0], *dryRun)
 	if err != nil {
 		return err

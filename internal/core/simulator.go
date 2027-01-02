@@ -84,20 +84,34 @@ func (c *Core) deploySimulator(ctx context.Context, options DeployOptions) (env 
 	if err != nil {
 		return env, err
 	}
+	expires, err := c.expiryOf(options)
+	if err != nil {
+		return env, err
+	}
 	id, err := randomID()
 	if err != nil {
 		return env, err
 	}
 	env = state.Env{Kind: "qa", Hypervisor: "simulator", Status: state.Deploying, Repo: options.Repo}
-	env, err = c.store.Create(env, nil, func(env *state.Env) {
+	env, err = c.store.Create(env, nil, func(env *state.Env, others []state.Env) error {
 		env.Name = fmt.Sprintf("qa%d-%s-%s-sim", env.Slot, options.Name, id)
 		for _, m := range options.machines(env.Name) {
 			env.VMs = append(env.VMs, m.VM)
 		}
+		env.Owner, env.Created, env.Expires = c.owner, now(), expires
+		for _, m := range options.machines(env.Name) {
+			env.MemoryGB += m.memoryGB
+		}
+		return c.checkLimits(others, env.MemoryGB)
 	})
 	if err != nil {
 		return env, err
 	}
+	release, err := c.store.Use(env.Name, false)
+	if err != nil {
+		return env, err
+	}
+	defer release()
 	c.logf("Building environment %s", env.Name)
 	defer func() { err = c.deployed(&env, err) }()
 
@@ -171,8 +185,7 @@ func (c *Core) launchSimulator(ctx context.Context, env state.Env) (VM, error) {
 	if err != nil {
 		return server, errkind.AtStep(err, "create the zone")
 	}
-	env.Status = state.Launched
-	return server, c.store.Save(env)
+	return server, c.launched(env.Name)
 }
 
 // containers returns the containers of all environments, and whether they run.

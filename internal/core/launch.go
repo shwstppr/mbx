@@ -45,10 +45,11 @@ func (c *Core) Env(name string) (state.Env, error) {
 // Launch creates the zone of an environment, and waits until it can be used. It
 // returns the management server with its address.
 func (c *Core) Launch(ctx context.Context, name string) (VM, error) {
-	env, err := c.store.Get(name)
+	env, release, err := c.use(name)
 	if err != nil {
 		return VM{}, err
 	}
+	defer release()
 	servers := env.With(state.Management)
 	if (env.Hypervisor != "kvm" && env.Hypervisor != "simulator") || len(servers) == 0 {
 		return VM{}, fmt.Errorf("%w: only KVM and simulator environments with a management server can be launched", errkind.ErrUsage)
@@ -139,8 +140,11 @@ mkdir -p /marvin
 	if err != nil {
 		return server, err
 	}
-	env.Status = state.Launched
-	return server, c.store.Save(env)
+	return server, c.launched(name)
+}
+
+func (c *Core) launched(name string) error {
+	return c.store.Update(name, func(env *state.Env) { env.Status = state.Launched })
 }
 
 func (c *Core) installMarvin(ctx context.Context, output *prefixWriter, system guest.System, host, configFile string) error {

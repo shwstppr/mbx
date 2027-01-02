@@ -43,6 +43,9 @@ func (a *app) list(ctx context.Context, args []string) error {
 	}
 	for _, env := range listing.Envs {
 		fmt.Fprintf(stdout, "Name: %s\n", env.Name)
+		if env.Owner != "" {
+			fmt.Fprintf(stdout, "Owner: %s, %s\n", env.Owner, expiryText(env.Env))
+		}
 		table := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 		for _, vm := range env.VMs {
 			row := strings.Join([]string{vm.Name, vm.State, vm.IP, vm.URL}, "\t")

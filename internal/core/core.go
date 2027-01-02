@@ -56,6 +56,11 @@ type Core struct {
 	liveLock sync.Mutex
 	// pollInterval is shorter in tests
 	pollInterval time.Duration
+	// owner is who calls mbx
+	owner            string
+	agentMaxEnvs     int
+	agentMaxMemoryGB int
+	agentExpiry      time.Duration
 	// warnings is for those of work that runs at the same time
 	warnings     sync.Mutex
 	newZoneMaker func(url string) zoneMaker
@@ -68,6 +73,8 @@ type Options struct {
 	Runner   infra.Runner
 	Progress io.Writer
 	Prompts  bool
+	// Owner is from OwnerOf.
+	Owner string
 }
 
 // New returns a Core for an installation.
@@ -86,6 +93,11 @@ func New(cfg *config.Config, options Options) *Core {
 		runner:       options.Runner,
 		progress:     &syncWriter{w: options.Progress},
 		prompts:      options.Prompts,
+
+		owner:            options.Owner,
+		agentMaxEnvs:     cfg.AgentMaxEnvs,
+		agentMaxMemoryGB: cfg.AgentMaxMemoryGB,
+		agentExpiry:      time.Duration(cfg.AgentExpiryHours) * time.Hour,
 	}
 	c.pollInterval = 3 * time.Second
 	c.releaseLease = infra.ReleaseLease

@@ -49,7 +49,7 @@ func start(t *testing.T, script string, args ...string) (Store, Job) {
 	t.Helper()
 	store := Store{Dir: t.TempDir()}
 	t.Setenv("TEST_JOBS_DIR", store.Dir)
-	job, err := store.Start(append([]string{"-c", script}, args...), []string{os.Args[0]})
+	job, err := store.Start("me", append([]string{"-c", script}, args...), []string{os.Args[0]})
 	if err != nil {
 		t.Fatal(err)
 	}

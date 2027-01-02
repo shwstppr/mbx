@@ -137,6 +137,20 @@ type upgradeMachine struct {
 	found  map[string]string
 }
 
+// useTarget does what use does, for a target that can have no environment.
+func (c *Core) useTarget(target upgradeTarget) (release func(), err error) {
+	if target.env == nil {
+		return func() {}, c.CheckPerson("upgrade for a server that mbx did not make")
+	}
+	_, release, err = c.use(target.env.Name)
+	return release, err
+}
+
+// saveRepo saves where the packages of an environment are from now.
+func (c *Core) saveRepo(name, repo string) error {
+	return c.store.Update(name, func(env *state.Env) { env.Repo, env.HostRepo = repo, "" })
+}
+
 // detectSystem asks a VM for its OS, as mbx may not have made it.
 func (c *Core) detectSystem(ctx context.Context, host string) (guest.System, error) {
 	values, err := c.query(ctx, host, `. /etc/os-release && echo "mbx:os=$ID $ID_LIKE" && echo "mbx:name=$PRETTY_NAME"`, nil)
@@ -165,10 +179,20 @@ func (c *Core) Upgrade(ctx context.Context, options UpgradeOptions) (result Upgr
 			return result, elErr
 		}
 	}
+	if len(options.Hosts) > 0 {
+		if err := c.CheckPerson("--hosts"); err != nil {
+			return result, err
+		}
+	}
 	target, err := c.findUpgradeTarget(ctx, options.Target)
 	if err != nil {
 		return result, err
 	}
+	release, err := c.useTarget(target)
+	if err != nil {
+		return result, err
+	}
+	defer release()
 	id := time.Now().UTC().Format("20060102150405")
 	// Check everything before the first change
 	check := func(ctx context.Context, host string) (upgradeMachine, error) {
@@ -327,8 +351,7 @@ fi
 			"Apply them by hand from %s on %s, or deploy a new environment", result.SchemaDiff, target.ip)
 	}
 	if target.env != nil {
-		target.env.Repo, target.env.HostRepo = options.Repo, ""
-		return result, c.store.Save(*target.env)
+		return result, c.saveRepo(target.env.Name, options.Repo)
 	}
 	return result, nil
 }
@@ -339,6 +362,11 @@ func (c *Core) Rollback(ctx context.Context, name string) (result UpgradeResult,
 	if err != nil {
 		return result, err
 	}
+	release, err := c.useTarget(target)
+	if err != nil {
+		return result, err
+	}
+	defer release()
 	system, err := c.detectSystem(ctx, target.ip)
 	if err != nil {
 		return result, err
@@ -410,8 +438,7 @@ done
 		return result, err
 	}
 	if target.env != nil {
-		target.env.Repo, target.env.HostRepo = values["repo"], ""
-		return result, c.store.Save(*target.env)
+		return result, c.saveRepo(target.env.Name, values["repo"])
 	}
 	return result, nil
 }

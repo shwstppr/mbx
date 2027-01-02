@@ -339,6 +339,9 @@ Settings can be changed in `~/.config/mbx/config.toml`, or the file named in
     nfs_dir = "/export/testing"
     libvirt_uri = "qemu:///system"
     network = "172.20.0.0/16"          # change it with `mbx network set`
+    agent_max_envs = 2                 # for all AI agents together
+    agent_max_memory_gb = 24           # for all their environments together
+    agent_expiry_hours = 24            # how long those are kept, unless extended
 
 `mbx-legacy` does not read this file. Until all commands are rewritten, keep
 `boxes_dir` and `nfs_dir` as they are if you use those commands.
@@ -369,6 +372,7 @@ what kind it is:
 | 2 | `usage` | the command was called in a wrong way |
 | 3 | `not_found` | there is no such environment, job or other item |
 | 4 | `conflict` | not possible in the current state |
+| 5 | `denied` | an agent may not do this |
 | 130 | `interrupted` | the command was interrupted |
 
 Each document has the number of its format in `format`. An error has its `kind` and
@@ -387,6 +391,31 @@ Long commands can run in the background, also after logging out:
 
 Background jobs cannot ask for a password, so a command that needs one fails instead
 of waiting for it.
+
+#### AI agents
+
+An agent that sets `MBX_AGENT` to its name can change only the environments, jobs and
+reserved addresses that it made itself, and not the network or the templates. Its
+environments expire, and there are limits for their number and memory. See
+[AGENTS.md](AGENTS.md), which is written for agents. This prevents mistakes, it is no
+security: what runs as your user can do all that you can.
+
+#### Who did what, and for how long
+
+`mbx list` shows who made an environment, and until when it is kept. `mbx history` shows
+which commands changed something, who ran them and how they ended.
+
+    mbx deploy mytest --expires 3d
+    mbx expire <environment> 8h           # from now, or never
+    mbx cleanup --dry-run
+    mbx cleanup                           # destroys what has expired and is not in use
+
+Nothing is destroyed until somebody runs `mbx cleanup`. To do that every 15 minutes, add
+this with `crontab -e`:
+
+    */15 * * * * /export/monkeybox/mbx cleanup >/dev/null
+
+#### Tests of mbx
 
 To work on `mbx` itself, run its tests with:
 

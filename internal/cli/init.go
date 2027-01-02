@@ -72,6 +72,11 @@ func (a *app) init(ctx context.Context, args []string) error {
 			return fmt.Errorf("%w: image %s", errkind.ErrNotFound, *image)
 		}
 	}
+	if !*check {
+		if err := a.core.CheckPerson("mbx init, except with --check"); err != nil {
+			return err
+		}
+	}
 	if *all {
 		return a.initAll(ctx)
 	}

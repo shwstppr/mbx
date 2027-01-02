@@ -49,7 +49,7 @@ install -m 644 files/{build.sh,build-version.sh,apt-index.sh,smoketests.sh,resul
 install -D -m 644 files/builders/debian/Dockerfile "$lib/files/builders/debian/Dockerfile"
 install -m 644 templates/md5sum.txt "$lib/templates/"
 install -m 644 templates/xmls/mbxt-kvm-*.xml "$lib/templates/xmls/"
-install -m 644 README.md "$tree/usr/share/doc/mbx/"
+install -m 644 README.md AGENTS.md "$tree/usr/share/doc/mbx/"
 
 ln -s /etc/mbx/config.toml "$lib/config.toml"
 cat > "$tree/etc/mbx/config.toml" <<'EOF'

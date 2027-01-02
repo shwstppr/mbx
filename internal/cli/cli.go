@@ -34,6 +34,7 @@ import (
 	"github.com/shapeblue/mbx/internal/config"
 	"github.com/shapeblue/mbx/internal/core"
 	"github.com/shapeblue/mbx/internal/errkind"
+	"github.com/shapeblue/mbx/internal/history"
 	"github.com/shapeblue/mbx/internal/infra"
 	"github.com/shapeblue/mbx/internal/jobs"
 )
@@ -45,6 +46,7 @@ const (
 	exitUsage       = 2
 	exitNotFound    = 3
 	exitConflict    = 4
+	exitDenied      = 5
 	exitInterrupted = 130
 )
 
@@ -57,6 +59,7 @@ var errorKinds = []struct {
 	{errkind.ErrUsage, exitUsage, "usage"},
 	{errkind.ErrNotFound, exitNotFound, "not_found"},
 	{errkind.ErrConflict, exitConflict, "conflict"},
+	{errkind.ErrDenied, exitDenied, "denied"},
 	{context.Canceled, exitInterrupted, "interrupted"},
 }
 
@@ -78,9 +81,12 @@ Commands:
   start      start all VMs of an environment
   stop       stop all VMs of an environment
   destroy    destroy an environment
+  expire     set how long an environment is kept
+  cleanup    destroy the environments that have expired
   ip         reserve IP addresses for your own servers, see 'mbx ip help'
   network    show or change the network of the VMs, see 'mbx network help'
   job        list, follow and cancel background jobs, see 'mbx job help'
+  history    show who changed what with mbx
   help       show this help
 
 Options:
@@ -88,7 +94,10 @@ Options:
   --background  run the command as a background job and print its ID
 
 Exit codes: 0 success, 1 failure, 2 wrong usage, 3 not found, 4 not possible in the
-current state, 130 interrupted
+current state, 5 not allowed for an agent, 130 interrupted
+
+Agents must set MBX_AGENT to their name. They can then change only what is their own,
+see AGENTS.md.
 `
 
 // legacyCommands are not ported to Go yet, so mbx-legacy runs them.
@@ -111,10 +120,13 @@ var commands = map[string]func(a *app, ctx context.Context, args []string) error
 	"ip":      (*app).ip,
 	"network": (*app).network,
 	"job":     (*app).job,
+	"expire":  (*app).expire,
+	"cleanup": (*app).cleanup,
+	"history": (*app).history,
 }
 
 // foregroundCommands make no sense as a background job or with a JSON result.
-var foregroundCommands = []string{"ssh", "job", "help"}
+var foregroundCommands = []string{"ssh", "job", "history", "help"}
 
 // execLegacy replaces this process with mbx-legacy. It returns only on failure.
 var execLegacy = func(root string, args []string) error {
@@ -124,10 +136,14 @@ var execLegacy = func(root string, args []string) error {
 
 // app is one call of the command line.
 type app struct {
-	cfg    *config.Config
-	core   *core.Core
-	jobs   jobs.Store
-	json   bool
+	cfg   *config.Config
+	core  *core.Core
+	jobs  jobs.Store
+	owner string
+	json  bool
+	// action is in the history, and env is the environment that it is about
+	action *history.Action
+	env    string
 	stdout io.Writer
 	stderr io.Writer
 }
@@ -140,7 +156,10 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, usage)
 		return exitOK
 	}
-	return a.exitCode(a.run(ctx, args, background))
+	err := a.run(ctx, args, background)
+	code := a.exitCode(err)
+	a.endAction(code, err)
+	return code
 }
 
 func (a *app) run(ctx context.Context, args []string, background bool) error {
@@ -158,11 +177,16 @@ func (a *app) run(ctx context.Context, args []string, background bool) error {
 	if a.cfg, err = config.Load(); err != nil {
 		return err
 	}
-	a.core = core.New(a.cfg, core.Options{Runner: infra.Exec{}, Progress: a.progress(), Prompts: !a.json})
+	if a.owner, err = core.OwnerOf(os.Getenv(core.AgentVariable)); err != nil {
+		return err
+	}
+	a.core = core.New(a.cfg, core.Options{Runner: infra.Exec{}, Progress: a.progress(), Prompts: !a.json, Owner: a.owner})
 	a.jobs = jobs.Store{Dir: a.cfg.JobsDir}
-	switch {
-	case background:
+	if background {
 		return a.startJob(args)
+	}
+	a.startAction(args)
+	switch {
 	case ported:
 		return run(a, ctx, args[1:])
 	default:
@@ -220,6 +244,10 @@ func (a *app) legacyJSON(ctx context.Context, args []string) error {
 
 // hasLegacy returns an error when mbx-legacy is missing, as the package does not have it.
 func (a *app) hasLegacy() error {
+	// It knows nothing about owners
+	if err := a.core.CheckPerson("what still needs the old script"); err != nil {
+		return err
+	}
 	if _, err := os.Stat(filepath.Join(a.cfg.Root, "mbx-legacy")); err != nil {
 		return fmt.Errorf("%w: this still needs the old script, which the package does not have; use a git checkout of mbx for it", errkind.ErrUsage)
 	}

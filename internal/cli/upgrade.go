@@ -96,6 +96,7 @@ func (a *app) upgrade(ctx context.Context, args []string) error {
 	} else {
 		result, err = a.core.Upgrade(ctx, o)
 	}
+	a.env = result.Env
 	if err != nil {
 		return err
 	}

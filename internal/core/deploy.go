@@ -53,6 +53,10 @@ type DeployOptions struct {
 	Hosts    int
 	// Servers is the number of management servers, which share the database of the first.
 	Servers int
+	// Lifetime is how long to keep it. Without it, that is for ever for people, and the
+	// limit for agents, which Forever is an error for.
+	Lifetime time.Duration
+	Forever  bool
 	// Zone is the name of the one that a simulator environment gets.
 	Zone string
 }
@@ -142,7 +146,8 @@ func (o DeployOptions) machines(env string) []machine {
 type Plan struct {
 	VMs []PlannedVM `json:"vms"`
 	// MemoryGB is for all VMs.
-	MemoryGB int `json:"memory_gb"`
+	MemoryGB int        `json:"memory_gb"`
+	Expires  *time.Time `json:"expires,omitempty"`
 }
 
 // PlannedVM is a VM of a Plan. The name lacks the parts that are chosen later.
@@ -176,7 +181,14 @@ func (c *Core) PlanDeploy(ctx context.Context, options DeployOptions) (Plan, err
 		plan.VMs = append(plan.VMs, PlannedVM{options.Name + m.Name, m.Roles, m.template, m.memoryGB, repos[m.Name].repo})
 		plan.MemoryGB += m.memoryGB
 	}
-	return plan, nil
+	if plan.Expires, err = c.expiryOf(options); err != nil {
+		return plan, err
+	}
+	others, err := c.store.List()
+	if err != nil {
+		return plan, err
+	}
+	return plan, c.checkLimits(others, plan.MemoryGB)
 }
 
 // prepareDeploy checks everything that Deploy needs. The packages are by the name of a
@@ -223,6 +235,11 @@ func (c *Core) prepareDeploy(ctx context.Context, options DeployOptions) (source
 	return
 }
 
+func now() *time.Time {
+	now := time.Now().UTC().Truncate(time.Second)
+	return &now
+}
+
 func randomID() (string, error) {
 	random := make([]byte, 4)
 	_, err := rand.Read(random)
@@ -236,7 +253,10 @@ func (c *Core) deployed(env *state.Env, err error) error {
 		env.Status = state.Failed
 		err = errkind.WithFix(err, fmt.Sprintf("environment %s was kept to see what is wrong, remove it with 'mbx destroy %[1]s'", env.Name))
 	}
-	return errors.Join(err, c.store.Save(*env))
+	return errors.Join(err, c.store.Update(env.Name, func(saved *state.Env) {
+		saved.Status = env.Status
+		*env = *saved
+	}))
 }
 
 // Deploy makes an environment and installs CloudStack on it. After a failure the
@@ -249,6 +269,10 @@ func (c *Core) Deploy(ctx context.Context, options DeployOptions) (env state.Env
 	if err != nil {
 		return env, err
 	}
+	expires, err := c.expiryOf(options)
+	if err != nil {
+		return env, err
+	}
 	id, err := randomID()
 	if err != nil {
 		return env, err
@@ -258,17 +282,27 @@ func (c *Core) Deploy(ctx context.Context, options DeployOptions) (env state.Env
 	if options.Type == Dev {
 		env.Kind, env.Repo, env.HostRepo = "dev", "", ""
 	}
-	env, err = c.store.Create(env, slotsOf(defined), func(env *state.Env) {
+	env, err = c.store.Create(env, slotsOf(defined), func(env *state.Env, others []state.Env) error {
 		env.Name = fmt.Sprintf("%s%d-%s-%s-kvm", env.Kind, env.Slot, options.Name, id)
 		machines = options.machines(env.Name)
 		for i, m := range machines {
 			machines[i].source = sources[strings.TrimPrefix(m.Name, env.Name)]
 			env.VMs = append(env.VMs, m.VM)
 		}
+		env.Owner, env.Created, env.Expires = c.owner, now(), expires
+		for _, m := range options.machines(env.Name) {
+			env.MemoryGB += m.memoryGB
+		}
+		return c.checkLimits(others, env.MemoryGB)
 	})
 	if err != nil {
 		return env, err
 	}
+	release, err := c.store.Use(env.Name, false)
+	if err != nil {
+		return env, err
+	}
+	defer release()
 	c.logf("Building environment %s", env.Name)
 	defer func() { err = c.deployed(&env, err) }()
 
